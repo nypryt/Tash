@@ -21,17 +21,17 @@
 
 ## Highlights
 
-- **Deck** — a customizable first page of live cards: **System** (CPU and memory gauges, disk usage, load, uptime, process count, network rates), **Tailscale**, **Tashnet**, **Docker**, **Plugin Widgets**, **Quick Actions** and **Activity**. Hide, show or reorder cards in Settings.
-- **Network** — Tailscale tailnet devices with online state, DERP relay, latency and shared locations; Tashnet agent controls, peer discovery, messages, file drops, key management and ping; start/stop the embedded agent from the TUI.
-- **Docker** — containers, Compose stacks and images with start, stop, restart, live logs, removal and a detail view; stack rows show the Compose file and point to the Catalog for changes; auto-detects the Docker socket/daemon and Compose v2.
-- **Catalog** — 30 curated apps embedded in the binary (28 Docker Compose stacks + 2 native installers), 12 categories, search, detail pages, Compose previews, one-key install/uninstall, port-conflict checks, and **no network fetch for catalog data**.
-- **Map** — an offline, zoomable world map with embedded continent outlines (no tiles, no internet), plotting Tailscale devices and DERP relays. Locations resolve from manual config override → Tailscale shared location → nearest DERP relay. Toggle relays and labels, pan, zoom and inspect points.
-- **Tashnet** — encrypted device-to-device messaging, stats and file drops between devices that share one Tashnet network key, carried over Tailscale (WireGuard) with a derived bearer token, peer discovery, and an embedded authenticated agent.
-- **Plugins** — drop-in scripts or programs in a folder that return widgets as JSON; built-in sample plugin, enable/disable, run-now, auto-refresh, per-plugin config and timeouts.
-- **Settings** — themes, refresh interval, compact mode, Unicode/ASCII symbols, borders, header clock, animations, auto-hide unused cards, module visibility, map options, Tashnet settings, plugin controls, deck card reordering, all written back to `config.json`.
-- **Themes** — `aurora`, `nord`, `gruvbox`, `dracula`, `solarized`, `mono`. Press `t` from any page to cycle; TrueColor output is forced for `tash render` even when piped.
-- **CLI companion** — `version`, `doctor`, `render` (demo or live), `catalog`, `net`/`tashnet`, `plugins`, `config` for scripting, automation and diagnostics.
-- **Keyboard-first** — eight pages on keys `1`–`8`, a command palette (`:`), full help (`?`), scrollable detail overlays, prompt and confirm dialogs, toasts, and a responsive layout with a sidebar on wide terminals, a compact nav strip on narrow ones, and a friendly "too small" screen below 64×16.
+- **Deck**: a customizable first page of live cards: **System** (CPU and memory gauges, disk usage, load, uptime, process count, network rates), **Tailscale**, **Tashnet**, **Docker**, **Plugin Widgets**, **Quick Actions** and **Activity**. Hide, show or reorder cards in Settings.
+- **Network**: Tailscale tailnet devices with online state, DERP relay, latency and shared locations; Tashnet agent controls, peer discovery, messages, file drops, key management and ping; start/stop the embedded agent from the TUI.
+- **Docker**: containers, Compose stacks and images with start, stop, restart, live logs, removal and a detail view; stack rows show the Compose file and point to the Catalog for changes; auto-detects the Docker socket/daemon and Compose v2.
+- **Catalog**: 30 curated apps embedded in the binary (28 Docker Compose stacks + 2 native installers), 12 categories, search, detail pages, Compose previews, one-key install/uninstall, port-conflict checks, and **no network fetch for catalog data**.
+- **Map**: an offline, zoomable world map with embedded continent outlines (no tiles, no internet), plotting Tailscale devices and DERP relays. Locations resolve from manual config override → Tailscale shared location → nearest DERP relay. Toggle relays and labels, pan, zoom and inspect points.
+- **Tashnet**: encrypted device-to-device messaging, stats and file drops between devices that share one Tashnet network key, carried over Tailscale (WireGuard) with a derived bearer token, peer discovery, and an embedded authenticated agent.
+- **Plugins**: drop-in scripts or programs in a folder that return widgets as JSON; built-in sample plugin, enable/disable, run-now, auto-refresh, per-plugin config and timeouts.
+- **Settings**: themes, refresh interval, compact mode, Unicode/ASCII symbols, borders, header clock, animations, auto-hide unused cards, module visibility, map options, Tashnet settings, plugin controls, deck card reordering, all written back to `config.json`.
+- **Themes**: `aurora`, `nord`, `gruvbox`, `dracula`, `solarized`, `mono`. Press `t` from any page to cycle; TrueColor output is forced for `tash render` even when piped.
+- **CLI companion**: `version`, `doctor`, `render` (demo or live), `catalog`, `net`/`tashnet`, `plugins`, `config` for scripting, automation and diagnostics.
+- **Keyboard-first**: eight pages on keys `1`–`8`, a command palette (`:`), full help (`?`), scrollable detail overlays, prompt and confirm dialogs, toasts, and a responsive layout with a sidebar on wide terminals, a compact nav strip on narrow ones, and a friendly "too small" screen below 64×16.
 
 ## Platform support
 
@@ -117,7 +117,7 @@ Flags can be placed before or after positional arguments (`tash catalog install 
 
 ### `tash render`
 
-Renders a single frame without needing a TTY — ideal for screenshots, docs, CI smoke tests and status banners.
+Renders a single frame without needing a TTY: ideal for screenshots, docs, CI smoke tests and status banners.
 
 ```sh
 tash render --demo --page deck --width 120 --height 36
@@ -304,10 +304,10 @@ The UI test suite renders every page across wide, narrow and tiny terminals (dow
 
 ## Documentation
 
-- [docs/config.md](docs/config.md) — config schema, defaults, environment variables, keybindings
-- [docs/catalog.md](docs/catalog.md) — embedded catalog, app list, install/uninstall flow, adding apps
-- [docs/tashnet.md](docs/tashnet.md) — network keys, protocol, endpoints, security model, CLI
-- [docs/plugins.md](docs/plugins.md) — plugin manifests, I/O contract, examples, troubleshooting
+- [docs/config.md](docs/config.md): config schema, defaults, environment variables, keybindings
+- [docs/catalog.md](docs/catalog.md): embedded catalog, app list, install/uninstall flow, adding apps
+- [docs/tashnet.md](docs/tashnet.md): network keys, protocol, endpoints, security model, CLI
+- [docs/plugins.md](docs/plugins.md): plugin manifests, I/O contract, examples, troubleshooting
 
 ## License & copyright
 
