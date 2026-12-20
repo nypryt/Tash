@@ -23,9 +23,9 @@ const (
 	Copyright   = "Copyright © 2026 Nypr Studioz. All rights reserved."
 	License     = "Apache-2.0"
 	LicenseName = "Apache License 2.0"
-	RepoURL     = "https://github.com/tash-project/tash"
-	DocsURL     = "https://github.com/tash-project/tash#readme"
-	IssuesURL   = "https://github.com/tash-project/tash/issues"
+	RepoURL     = "https://github.com/nypryt/Tash"
+	DocsURL     = "https://github.com/nypryt/Tash#readme"
+	IssuesURL   = "https://github.com/nypryt/Tash/issues"
 	Protocol    = 1
 	SchemaVer   = 1
 	TermsVer    = "1.0"
