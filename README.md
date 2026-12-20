@@ -15,7 +15,7 @@
 │  ⓘ About       8   │ │ 5 peers on this Tashnet · 5 total   │ │ ● jellyfin   ● tash-pi-hole   ● …     │
 ```
 
-> The frame above is an abridged illustration. Run `tash render --demo --page deck` for the real thing, or `tash --demo` to explore the live dashboard with simulated data.
+ Run `tash render --demo --page deck`, or `tash --demo` to explore the live dashboard with simulated data.
 
 ---
 
