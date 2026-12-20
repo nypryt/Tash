@@ -1,4 +1,4 @@
-# Tash — Your network, at a glance.
+# Tash: Your network, at a glance.
 
 **Tash** is a customizable, single-binary terminal dashboard and companion CLI for the machines and services behind your network. Docker, Tailscale, encrypted Tashnet peer-to-peer tools, an offline embedded app catalog, custom plugins and a zoomable world map live together in one fast, keyboard-first window on Windows, macOS and Linux.
 
