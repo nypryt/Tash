@@ -5,14 +5,14 @@
 ```
  ◆ TASH  ›  Deck                                   DEMO  ·  5s  ·  Sat 13:01:22  ·  ⌂ aurora-node
 ╭─ Navigation ───────╮ ╭─ ▤ System ──────── 16 cores · x86_64 ─╮ ╭─ ◈ Tailscale ──────────── Connected ─╮
-│  ◈ Deck        1   │ │ aurora-node           Windows 11 Pro │ │ foxgrove.ts.net        ● 6/9 online  │
-│  ⇄ Network     2   │ │ Uptime 3d 7h 22m · 412 procs        │ │ This device  aurora-node · 100.10…  │
-│  ▣ Docker      3   │ │ CPU  32.7%  ▁▃▅▆█▆▅▄▁▃▃▅█▆█        │ │ ● atlas               macOS · London │
-│  ▤ Catalog     4   │ │ ██████████████░░░░░░░░░░░░░░░░░░░░░ │ │ ● kite                  Linux · Tokyo │
-│  ◎ Map         5   │ ╰─────────────────────────────────────╯ ╰─────────────────────────────────────╯
-│  ✦ Plugins     6   │ ╭─ ⇄ Tashnet ───────────── Agent on ─╮ ╭─ ▣ Docker ─────────────── 7 running ─╮
-│  ⚙ Settings    7   │ │ ● agent listening   tn-7c3e9a1b4…  │ │ 7 running / 8 total · Docker 27.5.1 │
-│  ⓘ About       8   │ │ 5 peers on this Tashnet · 5 total  │ │ ● jellyfin   ● tash-pi-hole   ● …  │
+│  ◈ Deck        1   │ │ aurora-node           Windows 11 Pro  │ │ foxgrove.ts.net        ● 6/9 online   │
+│  ⇄ Network     2   │ │ Uptime 3d 7h 22m · 412 procs          │ │ This device  aurora-node · 100.10…    │
+│  ▣ Docker      3   │ │ CPU  32.7%  ▁▃▅▆█▆▅▄▁▃▃▅█▆█   │ │ ● atlas               macOS · London  │
+│  ▤ Catalog     4   │ │ ██████████████░░░░░░░░░░░░░░░░░░░░░   │ │ ● kite                  Linux · Tokyo │
+│  ◎ Map         5   │ ╰───────────────────────────────────────╯ ╰───────────────────────────────────────╯
+│  ✦ Plugins     6   │ ╭─ ⇄ Tashnet ───────────── Agent on ─╮ ╭─ ▣ Docker ─────────────── 7 running───╮
+│  ⚙ Settings    7   │ │ ● agent listening   tn-7c3e9a1b4…   │ │ 7 running / 8 total · Docker 27.5.1   │
+│  ⓘ About       8   │ │ 5 peers on this Tashnet · 5 total   │ │ ● jellyfin   ● tash-pi-hole   ● …     │
 ```
 
 > The frame above is an abridged illustration. Run `tash render --demo --page deck` for the real thing, or `tash --demo` to explore the live dashboard with simulated data.
