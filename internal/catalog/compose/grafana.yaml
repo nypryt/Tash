@@ -1,0 +1,16 @@
+name: tash-grafana
+services:
+  grafana:
+    image: grafana/grafana:latest
+    container_name: tash-grafana
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=grafana"
+    ports:
+      - "{{web}}:3000"
+    environment:
+      - "TZ={{tz}}"
+      - "GF_SECURITY_ADMIN_PASSWORD=admin"
+    volumes:
+      - "{{data}}/data:/var/lib/grafana"

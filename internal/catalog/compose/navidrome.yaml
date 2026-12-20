@@ -1,0 +1,19 @@
+name: tash-navidrome
+services:
+  navidrome:
+    image: deluan/navidrome:latest
+    container_name: tash-navidrome
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=navidrome"
+    ports:
+      - "{{web}}:4533"
+    environment:
+      - "ND_MUSICFOLDER=/music"
+      - "ND_DATAFOLDER=/data"
+      - "ND_PORT=4533"
+      - "TZ={{tz}}"
+    volumes:
+      - "{{data}}/music:/music:ro"
+      - "{{data}}/data:/data"

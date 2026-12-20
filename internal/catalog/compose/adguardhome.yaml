@@ -1,0 +1,16 @@
+name: tash-adguardhome
+services:
+  adguardhome:
+    image: adguard/adguardhome:latest
+    container_name: tash-adguardhome
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=adguardhome"
+    ports:
+      - "{{web}}:3000"
+      - "{{dns}}:53/tcp"
+      - "{{dnsudp}}:53/udp"
+    volumes:
+      - "{{data}}/work:/opt/adguardhome/work"
+      - "{{data}}/conf:/opt/adguardhome/conf"

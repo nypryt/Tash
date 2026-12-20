@@ -1,0 +1,18 @@
+name: tash-minecraft
+services:
+  minecraft:
+    image: itzg/minecraft-server:latest
+    container_name: tash-minecraft
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=minecraft"
+    ports:
+      - "{{game}}:25565"
+    environment:
+      - "TZ={{tz}}"
+      - "EULA=TRUE"
+      - "TYPE=PAPER"
+      - "MEMORY=2G"
+    volumes:
+      - "{{data}}/data:/data"

@@ -1,0 +1,326 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+
+	"tash.dev/tash/internal/config"
+	"tash.dev/tash/internal/version"
+)
+
+func (a *App) renderOverlayView(width, height int) []string {
+	modal := a.overlayBoxLines(width, height)
+	placed := lipgloss.Place(width, maxInt(1, height), lipgloss.Center, lipgloss.Center, strings.Join(modal, "\n"))
+	return strings.Split(placed, "\n")
+}
+
+func (a *App) overlayBoxLines(mainW, mainH int) []string {
+	switch a.overlay {
+	case overlayPalette:
+		return a.paletteBoxLines(mainW, mainH)
+	case overlayPrompt:
+		return a.promptBoxLines(mainW, mainH)
+	case overlayConfirm:
+		return a.confirmBoxLines(mainW, mainH)
+	case overlayDetail:
+		return a.detailBoxLines(mainW, mainH)
+	}
+	return nil
+}
+
+func (a *App) inputLine(value, hint string, width int) string {
+	p := a.palette()
+	if width < 4 {
+		return ""
+	}
+	prefix := boldFG(p.Primary).Render(a.sym("❯", ">") + " ")
+	cursor := bgFg(p.Primary, "#0B0D14").Bold(true).Render(a.sym(" ", "_"))
+	// The cursor occupies one cell; for ASCII fallback style the underscore.
+	if !a.cfg.UseUnicode {
+		cursor = boldFG(p.Primary).Render("_")
+	}
+	maxText := width - 3 - 1
+	if maxText < 1 {
+		maxText = 1
+	}
+	var text string
+	if value == "" {
+		text = fg(p.Faint).Render(a.trunc(hint, maxText))
+	} else {
+		text = boldFG(p.Text).Render(tailFit(value, maxText))
+	}
+	return padRight(prefix+text+cursor, width)
+}
+
+func tailFit(s string, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	if ansi.StringWidth(s) <= w {
+		return s
+	}
+	r := []rune(s)
+	for len(r) > 0 && ansi.StringWidth(string(r)) > w {
+		r = r[1:]
+	}
+	return string(r)
+}
+
+// Palette --------------------------------------------------------------------
+
+func (a *App) paletteBoxLines(mainW, mainH int) []string {
+	p := a.palette()
+	w := minInt(78, maxInt(28, mainW-2))
+	inner := a.boxInnerW(w)
+	items := a.paletteSuggestions()
+	bodyH := maxInt(5, mainH-a.boxChromeH()-2)
+	listH := maxInt(2, bodyH-2)
+	if a.paletteCursor >= len(items) {
+		a.paletteCursor = maxInt(0, len(items)-1)
+	}
+	start := 0
+	if len(items) > listH {
+		start = clampInt(a.paletteCursor-listH/2, 0, len(items)-listH)
+	}
+	body := make([]string, 0, bodyH)
+	body = append(body, a.inputLine(a.paletteInput, a.txt("Type a command or page name…"), inner))
+	rule := fg(p.Faint).Render(strings.Repeat(a.sym("─", "-"), inner))
+	body = append(body, rule)
+	for i := 0; i < listH; i++ {
+		idx := start + i
+		if idx >= len(items) {
+			body = append(body, "")
+			continue
+		}
+		it := items[idx]
+		selected := idx == a.paletteCursor
+		idW := 16
+		if inner < 34 {
+			idW = 12
+		}
+		if selected {
+			row := fmt.Sprintf(" %s %s", padRight(it.ID, idW), it.Summary)
+			body = append(body, a.selectedRow(row, inner, true, true))
+		} else {
+			row := " " + boldFG(p.Text).Render(padRight(it.ID, idW)) + " " + fg(p.Muted).Render(it.Summary)
+			body = append(body, padRight(truncASCII(row, inner, !a.cfg.UseUnicode), inner))
+		}
+	}
+	if len(items) == 0 {
+		body = body[:2]
+		body = append(body, padRight(fg(p.Muted).Render(" No matching commands. Press esc to close."), inner))
+		for len(body) < bodyH {
+			body = append(body, "")
+		}
+	}
+	meta := fmt.Sprintf("%d / %d", len(items), len(paletteCommands))
+	return a.box("Command Palette", meta, w, true, body, bodyH)
+}
+
+// Prompt ---------------------------------------------------------------------
+
+func (a *App) promptBoxLines(mainW, mainH int) []string {
+	p := a.palette()
+	w := minInt(68, maxInt(28, mainW-2))
+	inner := a.boxInnerW(w)
+	var body []string
+	for _, l := range wrapText(a.promptHint, inner) {
+		body = append(body, fg(p.Muted).Render(a.trunc(l, inner)))
+	}
+	if len(body) > 0 {
+		body = append(body, "")
+	}
+	body = append(body, a.inputLine(a.promptValue, a.txt("Type here…"), inner))
+	maxBody := maxInt(3, mainH-a.boxChromeH()-2)
+	if len(body) > maxBody {
+		body = body[len(body)-maxBody:]
+	}
+	return a.box(a.promptTitle, "", w, true, body, len(body))
+}
+
+// Confirm --------------------------------------------------------------------
+
+func (a *App) confirmBoxLines(mainW, mainH int) []string {
+	p := a.palette()
+	w := minInt(62, maxInt(28, mainW-2))
+	inner := a.boxInnerW(w)
+	textW := maxInt(12, inner-2)
+	var body []string
+	maxMsg := maxInt(2, mainH-a.boxChromeH()-4)
+	for i, l := range wrapText(a.confirmBody, textW) {
+		if i >= maxMsg {
+			break
+		}
+		body = append(body, " "+fg(p.Text).Render(l))
+	}
+	body = append(body, "")
+	yes := bgFg(p.Good, "#0B140D").Bold(true).Render(" y  Confirm ")
+	no := bgFg(p.Border, p.Text).Bold(true).Render(" esc  Cancel ")
+	body = append(body, " "+yes+"   "+no)
+	return a.box(a.confirmTitle, "", w, true, body, len(body))
+}
+
+// Detail (logs, help, device info) ------------------------------------------
+
+func (a *App) detailBoxLines(mainW, mainH int) []string {
+	p := a.palette()
+	preferred := 88
+	if a.detailDim {
+		preferred = maxInt(88, mainW-2)
+	}
+	w := minInt(preferred, maxInt(28, mainW-2))
+	bodyH := maxInt(3, mainH-a.boxChromeH()-2)
+	lines := a.detailLines
+	if len(lines) == 0 {
+		lines = []string{a.styleMuted("Nothing to show.")}
+	}
+	maxScroll := maxInt(0, len(lines)-bodyH)
+	scroll := clampInt(a.detailScroll, 0, maxScroll)
+	a.detailScroll = scroll
+	end := minInt(len(lines), scroll+bodyH)
+	body := make([]string, 0, bodyH)
+	for _, l := range lines[scroll:end] {
+		if a.detailDim {
+			body = append(body, fg(p.Muted).Render(truncASCII(l, a.boxInnerW(w), !a.cfg.UseUnicode)))
+		} else {
+			body = append(body, l)
+		}
+	}
+	for len(body) < bodyH {
+		body = append(body, "")
+	}
+	meta := ""
+	if len(lines) > bodyH {
+		meta = a.txt(fmt.Sprintf("%d–%d of %d", scroll+1, end, len(lines)))
+	}
+	return a.box(a.detailTitle, meta, w, true, body, bodyH)
+}
+
+// Help content ---------------------------------------------------------------
+
+func (a *App) openHelp() {
+	w := maxInt(24, a.overlayInnerWidth(90))
+	var lines []string
+	add := func(s string) { lines = append(lines, s) }
+	para := func(s string) {
+		for _, l := range wrapText(a.txt(s), w) {
+			add(fg(a.palette().Text).Render(l))
+		}
+	}
+	section := func(s string) {
+		add(boldFG(a.palette().Primary).Render(a.txt(s)))
+	}
+	key := func(k, desc string) {
+		k = a.txt(a.arrowsText(k))
+		desc = a.txt(desc)
+		kw := 20
+		if w < 52 {
+			kw = 12
+		}
+		row := "  " + boldFG(a.palette().Secondary).Render(padRight(k, kw)) + fg(a.palette().Text).Render(desc)
+		add(row)
+	}
+	blank := func() { add("") }
+
+	add(boldFG(a.palette().Primary).Render(a.txt("Tash — Help")))
+	para("Tash is a keyboard-first dashboard for your machine, Docker, Tailscale, Tashnet peers, plugins and app catalog. Every panel adapts to the terminal size; all settings persist in config.json.")
+	blank()
+
+	section("GLOBAL KEYS")
+	key("1 … 8", "Jump to Deck, Network, Docker, Catalog, Map, Plugins, Settings, About")
+	key("Tab / Shift+Tab", "Cycle through visible pages")
+	key("r", "Refresh every collector right now")
+	key("t", "Cycle color themes (aurora, nord, gruvbox, dracula, solarized, mono)")
+	key(":", "Open the command palette")
+	key("?", "Open this help")
+	key("q / Ctrl+C", "Quit Tash")
+	blank()
+
+	section("DECK")
+	para("Your customizable first page: live cards for System, Tailscale, Tashnet, Docker, Plugins, Quick Actions and Activity. Reorder, hide cards or hide whole modules in Settings. Auto-hide unused hides cards for software you have not installed.")
+	key("c / d / n / m", "Jump to Catalog, Docker, Network, Map")
+	key("s / p", "Jump to Settings, Plugins")
+	blank()
+
+	section("NETWORK — TAILSCALE & TASHNET")
+	para("Tailscale devices are shown with their locations. Tashnet adds encrypted peer-to-peer connectivity for Tash itself: the agent runs on your Tailnet IP on port 47821 by default and every request is authenticated with a key derived from your shared network key. WireGuard encryption comes from Tailscale.")
+	key("↑ / ↓ or j", "Move through tailnet devices")
+	key("Enter", "Device and Tashnet peer details")
+	key("p", "Ping the selected device with tailscale ping")
+	key("s", "Send a message to the selected Tashnet peer")
+	key("f", "Send a file to the selected peer's inbox")
+	key("a", "Start or stop the embedded Tashnet agent")
+	key("g", "Generate a new Tashnet network key (restarts agent)")
+	key("k", "Show the network key and joining instructions")
+	blank()
+
+	section("DOCKER")
+	key("[ / ] or ← / →", "Switch between Containers, Stacks and Images")
+	key("↑ / ↓ or j / k", "Move through the list")
+	key("s", "Start or stop the selected container")
+	key("R", "Restart the selected container")
+	key("l", "Show live logs for the selected container")
+	key("d", "Remove the selected container or image (asks first)")
+	key("c", "Open the Catalog to install Docker or apps")
+	blank()
+
+	section("CATALOG")
+	para("Install curated apps with one key. Docker apps run from a generated Compose stack with data under Tash's data folder. System apps such as Tailscale and Docker use the native package manager for your platform.")
+	key("/", "Search the catalog")
+	key("c / C", "Next / previous category")
+	key("↑ / ↓ or j / k", "Move through apps")
+	key("Enter", "Full details, notes and Compose preview")
+	key("i", "Install the selected app")
+	key("u", "Uninstall the selected app (keeps app data)")
+	key("o", "Open its web UI or homepage in the browser")
+	blank()
+
+	section("MAP")
+	para("An offline zoomable world map showing device locations. Locations resolve from manual config overrides, then Tailscale shared locations, then the nearest DERP relay. Relays and labels can be toggled.")
+	key("Arrows / h j k l", "Pan the map")
+	key("+ / -", "Zoom in and out")
+	key("a", "Auto-fit the view around all devices")
+	key("g", "Toggle DERP relays on the map")
+	key("L", "Toggle labels")
+	key("n / p", "Select next / previous point")
+	key("Enter", "Details for the selected point")
+	blank()
+
+	section("PLUGINS")
+	para("Any executable or script in a folder under the plugins directory with a plugin.json manifest becomes a widget. Scripts receive JSON on stdin and return widget JSON on stdout.")
+	key("Space / e", "Enable or disable the selected plugin")
+	key("o", "Run the selected plugin now")
+	key("n", "Create the sample plugin in the plugins folder")
+	key("R", "Rescan the plugins folder")
+	key("Enter", "Plugin details and recent output")
+	blank()
+
+	section("SETTINGS")
+	key("↑ / ↓ or j / k", "Move between settings")
+	key("← / → or enter", "Change a value: toggle, cycle themes, adjust numbers, run actions")
+	key("Space", "Toggle a setting")
+	blank()
+
+	section("FILES & CUSTOMIZATION")
+	para("Config: " + a.configPathForHelp())
+	para("Data / Compose stacks: " + a.cfg.DataDir() + "  ·  " + a.cfg.StacksDir())
+	para("Plugins: " + a.cfg.PluginDir() + "  ·  Inbox: " + a.cfg.InboxDir())
+	para("Themes: " + strings.Join(config.Themes, ", ") + ". Toggle Unicode or borders for older terminals. Config is JSON and can be edited by hand.")
+	blank()
+
+	section("ABOUT TASH")
+	para(version.Full())
+	para(version.Copyright + " Licensed under the " + version.License + " License.")
+	add(fg(a.palette().Muted).Render(a.sym("Tip: ", "Tip: ") + "Press esc to close this help. Use : for the command palette."))
+	a.openDetail("Help", lines)
+}
+
+func (a *App) configPathForHelp() string {
+	if a.cfgPath != "" {
+		return a.cfgPath
+	}
+	return "config.json (default Tash config folder)"
+}

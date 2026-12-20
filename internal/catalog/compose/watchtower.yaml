@@ -1,0 +1,15 @@
+name: tash-watchtower
+services:
+  watchtower:
+    image: containrrr/watchtower:latest
+    container_name: tash-watchtower
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=watchtower"
+    environment:
+      - "TZ={{tz}}"
+      - "WATCHTOWER_CLEANUP=true"
+      - "WATCHTOWER_SCHEDULE=0 0 4 * * *"
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock"

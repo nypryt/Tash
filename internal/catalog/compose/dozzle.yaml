@@ -1,0 +1,15 @@
+name: tash-dozzle
+services:
+  dozzle:
+    image: amir20/dozzle:latest
+    container_name: tash-dozzle
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=dozzle"
+    ports:
+      - "{{web}}:8080"
+    environment:
+      - "TZ={{tz}}"
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"

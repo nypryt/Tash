@@ -1,0 +1,20 @@
+name: tash-gitea
+services:
+  gitea:
+    image: gitea/gitea:latest
+    container_name: tash-gitea
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=gitea"
+    ports:
+      - "{{web}}:3000"
+      - "{{ssh}}:22"
+    environment:
+      - "TZ={{tz}}"
+      - "USER_UID=1000"
+      - "USER_GID=1000"
+      - "GITEA__server__SSH_PORT={{ssh}}"
+      - "GITEA__server__ROOT_URL=http://localhost:{{web}}/"
+    volumes:
+      - "{{data}}/data:/data"

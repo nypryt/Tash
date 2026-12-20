@@ -1,0 +1,15 @@
+name: tash-uptime-kuma
+services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    container_name: tash-uptime-kuma
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=uptime-kuma"
+    ports:
+      - "{{web}}:3001"
+    environment:
+      - "TZ={{tz}}"
+    volumes:
+      - "{{data}}/data:/app/data"

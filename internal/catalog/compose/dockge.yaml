@@ -1,0 +1,18 @@
+name: tash-dockge
+services:
+  dockge:
+    image: louislam/dockge:1
+    container_name: tash-dockge
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=dockge"
+    ports:
+      - "{{web}}:5001"
+    environment:
+      - "TZ={{tz}}"
+      - "DOCKGE_STACKS_DIR=/opt/stacks"
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock"
+      - "{{data}}/data:/app/data"
+      - "{{data}}/stacks:/opt/stacks"

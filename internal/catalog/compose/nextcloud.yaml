@@ -1,0 +1,46 @@
+name: tash-nextcloud
+services:
+  db:
+    image: mariadb:11
+    container_name: tash-nextcloud-db
+    restart: unless-stopped
+    command: --transaction-isolation=READ-COMMITTED --binlog-format=ROW
+    environment:
+      - "MARIADB_ROOT_PASSWORD=tash-nextcloud-root"
+      - "MARIADB_PASSWORD=tash-nextcloud-db"
+      - "MARIADB_DATABASE=nextcloud"
+      - "MARIADB_USER=nextcloud"
+    volumes:
+      - "{{data}}/db:/var/lib/mysql"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+  redis:
+    image: redis:7-alpine
+    container_name: tash-nextcloud-redis
+    restart: unless-stopped
+  app:
+    image: nextcloud:apache
+    container_name: tash-nextcloud
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=nextcloud"
+    ports:
+      - "{{web}}:80"
+    environment:
+      - "TZ={{tz}}"
+      - "MYSQL_HOST=db"
+      - "MYSQL_DATABASE=nextcloud"
+      - "MYSQL_USER=nextcloud"
+      - "MYSQL_PASSWORD=tash-nextcloud-db"
+      - "REDIS_HOST=redis"
+    volumes:
+      - "{{data}}/html:/var/www/html"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started

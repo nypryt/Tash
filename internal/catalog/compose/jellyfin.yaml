@@ -1,0 +1,19 @@
+name: tash-jellyfin
+services:
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    container_name: tash-jellyfin
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=jellyfin"
+    ports:
+      - "{{web}}:8096"
+    environment:
+      - "PUID={{puid}}"
+      - "PGID={{pgid}}"
+      - "TZ={{tz}}"
+    volumes:
+      - "{{data}}/config:/config"
+      - "{{data}}/cache:/cache"
+      - "{{data}}/media:/media"

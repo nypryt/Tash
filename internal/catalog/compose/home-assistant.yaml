@@ -1,0 +1,15 @@
+name: tash-home-assistant
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:stable
+    container_name: tash-home-assistant
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=home-assistant"
+    ports:
+      - "{{web}}:8123"
+    environment:
+      - "TZ={{tz}}"
+    volumes:
+      - "{{data}}/config:/config"

@@ -1,0 +1,16 @@
+name: tash-nginx-proxy-manager
+services:
+  npm:
+    image: jc21/nginx-proxy-manager:latest
+    container_name: tash-nginx-proxy-manager
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=nginx-proxy-manager"
+    ports:
+      - "{{admin}}:81"
+      - "{{http}}:80"
+      - "{{https}}:443"
+    volumes:
+      - "{{data}}/data:/data"
+      - "{{data}}/letsencrypt:/etc/letsencrypt"

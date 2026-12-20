@@ -1,0 +1,15 @@
+name: tash-ollama
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: tash-ollama
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=ollama"
+    ports:
+      - "{{api}}:11434"
+    environment:
+      - "TZ={{tz}}"
+    volumes:
+      - "{{data}}/models:/root/.ollama"

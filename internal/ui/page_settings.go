@@ -1,0 +1,872 @@
+package ui
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"tash.dev/tash/internal/config"
+	"tash.dev/tash/internal/platform"
+	"tash.dev/tash/internal/tashnet"
+)
+
+type settingKind int
+
+const (
+	setSection settingKind = iota
+	setToggle
+	setChoice
+	setNumber
+	setText
+	setAction
+)
+
+type settingItem struct {
+	group  string
+	kind   settingKind
+	id     string
+	label  string
+	desc   string
+	value  string
+	status string
+	hint   string
+}
+
+var refreshPresets = []int{2, 3, 5, 10, 15, 30, 60, 120, 300}
+
+func boolLabel(v bool) string {
+	if v {
+		return "On"
+	}
+	return "Off"
+}
+
+func boolStatus(v bool) string {
+	if v {
+		return "ok"
+	}
+	return "muted"
+}
+
+func deckCardShown(c config.Config, id string) bool {
+	switch id {
+	case "system":
+		return c.Deck.ShowSystem
+	case "tailscale":
+		return c.Deck.ShowTailscale
+	case "tashnet":
+		return c.Deck.ShowTashnet
+	case "docker":
+		return c.Deck.ShowDocker
+	case "plugins":
+		return c.Deck.ShowPlugins
+	case "quick":
+		return c.Deck.ShowQuickActions
+	case "activity":
+		return c.Deck.ShowActivity
+	}
+	return false
+}
+
+func setDeckCardShown(c *config.Config, id string, v bool) {
+	switch id {
+	case "system":
+		c.Deck.ShowSystem = v
+	case "tailscale":
+		c.Deck.ShowTailscale = v
+	case "tashnet":
+		c.Deck.ShowTashnet = v
+	case "docker":
+		c.Deck.ShowDocker = v
+	case "plugins":
+		c.Deck.ShowPlugins = v
+	case "quick":
+		c.Deck.ShowQuickActions = v
+	case "activity":
+		c.Deck.ShowActivity = v
+	}
+}
+
+func deckCardDescription(id string) string {
+	switch id {
+	case "system":
+		return "CPU, memory, disk usage, live network throughput, load average and uptime."
+	case "tailscale":
+		return "Tailnet state, online peers, exit nodes and relay summary."
+	case "tashnet":
+		return "Local agent state, network ID, nearby Tashnet peers and recent messages."
+	case "docker":
+		return "Engine status, running containers, images, stacks and quick tips."
+	case "plugins":
+		return "Widgets returned by your enabled plugins, with sparklines and status dots."
+	case "quick":
+		return "One-key shortcuts to Catalog, Docker, Network, Map, Plugins and Settings."
+	case "activity":
+		return "A merged timeline of Tashnet messages, plugin runs, container changes and notices."
+	}
+	return ""
+}
+
+func (a *App) tashnetKeyDisplay() (string, string) {
+	key := strings.TrimSpace(a.cfg.Tashnet.Key)
+	if key == "" && a.demo && a.snap.Tashnet.KeySet {
+		id := a.snap.Tashnet.NetworkID
+		if id == "" {
+			id = "demo"
+		}
+		return "set · " + id, "ok"
+	}
+	if key == "" {
+		return "not set", "warn"
+	}
+	return "set · " + tashnet.NetworkID(key), "ok"
+}
+
+func (a *App) settingItems() []settingItem {
+	c := a.cfg
+	var rows []settingItem
+	add := func(it settingItem) {
+		if it.hint == "" {
+			switch it.kind {
+			case setToggle:
+				it.hint = "space / enter toggle"
+			case setChoice:
+				it.hint = "← / → change · enter next"
+			case setNumber:
+				it.hint = "← / → adjust"
+			case setText:
+				it.hint = "enter edit"
+			case setAction:
+				it.hint = "enter run"
+			}
+		}
+		rows = append(rows, it)
+	}
+	section := func(title string) {
+		rows = append(rows, settingItem{kind: setSection, label: title, group: title})
+	}
+	cardLabel := func() string {
+		// labels are filled by add() callers; helper keeps group consistent
+		return "Deck Cards"
+	}
+	_ = cardLabel
+
+	// Appearance -------------------------------------------------------------
+	section("Appearance")
+	add(settingItem{kind: setChoice, id: "theme", label: "Theme", value: titleCase(c.Theme),
+		desc: "Built-in color theme for every panel, gauge, map cell and overlay. Press t anywhere to cycle themes.",
+		hint: "← / → preview · t cycles anywhere"})
+	add(settingItem{kind: setToggle, id: "compact", label: "Compact layout", value: boolLabel(c.Compact), status: boolStatus(c.Compact),
+		desc: "Removes padding inside panel borders so tables and cards fit more rows in small terminals."})
+	add(settingItem{kind: setToggle, id: "unicode", label: "Unicode symbols", value: boolLabel(c.UseUnicode), status: boolStatus(c.UseUnicode),
+		desc: "Draws boxes, icons, gauges and the map with Unicode glyphs. Turn off for plain ASCII on old terminals, serial consoles or bitmap fonts."})
+	add(settingItem{kind: setToggle, id: "borders", label: "Panel borders", value: boolLabel(c.ShowBorders), status: boolStatus(c.ShowBorders),
+		desc: "Draws titled borders around panels. Turn off for a flat layout that reclaims two rows per panel."})
+	add(settingItem{kind: setToggle, id: "clock", label: "Header clock", value: boolLabel(c.ShowClock), status: boolStatus(c.ShowClock),
+		desc: "Shows the local date and time on the right side of the header."})
+	add(settingItem{kind: setToggle, id: "animations", label: "Animations", value: boolLabel(c.Animations), status: boolStatus(c.Animations),
+		desc: "Animate spinners while Tash is refreshing, installing or running a plugin. Turn off for a completely still dashboard."})
+	add(settingItem{kind: setNumber, id: "refresh", label: "Background refresh", value: fmt.Sprintf("%ds", c.RefreshSeconds),
+		desc: "How often live data is collected in the background. Press r on any page to refresh immediately.",
+		hint: "← / → pick 2s … 5m"})
+	add(settingItem{kind: setToggle, id: "autohide", label: "Auto-hide unused cards", value: boolLabel(c.AutoHideUnused), status: boolStatus(c.AutoHideUnused),
+		desc: "Hides Deck cards for software that is not installed or configured: Docker, Tailscale, Tashnet and Plugins."})
+
+	// Modules ----------------------------------------------------------------
+	section("Modules")
+	add(settingItem{kind: setToggle, id: "mod_tailscale", label: "Tailscale", value: boolLabel(c.Modules.Tailscale), status: boolStatus(c.Modules.Tailscale),
+		desc: "Tailnet devices, relays, pings and device locations. Also powers the Map page and Tashnet transport."})
+	add(settingItem{kind: setToggle, id: "mod_tashnet", label: "Tashnet", value: boolLabel(c.Modules.Tashnet), status: boolStatus(c.Modules.Tashnet),
+		desc: "Encrypted device-to-device messages, file drops and peer status between Tash instances that share a network key."})
+	add(settingItem{kind: setToggle, id: "mod_docker", label: "Docker", value: boolLabel(c.Modules.Docker), status: boolStatus(c.Modules.Docker),
+		desc: "Containers, stacks, images and the Compose-based app installer."})
+	add(settingItem{kind: setToggle, id: "mod_catalog", label: "App Catalog", value: boolLabel(c.Modules.Catalog), status: boolStatus(c.Modules.Catalog),
+		desc: "The embedded catalog of 30 self-hosted apps with curated Compose templates and native install plans."})
+	add(settingItem{kind: setToggle, id: "mod_plugins", label: "Plugins", value: boolLabel(c.Modules.Plugins), status: boolStatus(c.Modules.Plugins),
+		desc: "Custom widgets from scripts in your plugins folder, shown on the Deck and on the Plugins page."})
+	add(settingItem{kind: setToggle, id: "mod_map", label: "Device Map", value: boolLabel(c.Modules.Map), status: boolStatus(c.Modules.Map),
+		desc: "Offline zoomable world map with device locations and DERP relays. Also requires the Tailscale module."})
+
+	// Deck cards -------------------------------------------------------------
+	section("Deck Cards")
+	for _, id := range c.Deck.Order {
+		shown := deckCardShown(c, id)
+		hint := "space toggle · K / J move up / down"
+		if id == "tailscale" && !c.Modules.Tailscale {
+			hint = "module hidden · K / J move up / down"
+		}
+		add(settingItem{kind: setToggle, id: "card_" + id, label: deckCardTitle(id), value: boolLabel(shown), status: boolStatus(shown),
+			desc: deckCardDescription(id) + " Use K and J to move this card earlier or later on the Deck.",
+			hint: hint})
+	}
+
+	// Map --------------------------------------------------------------------
+	section("Device Map")
+	add(settingItem{kind: setToggle, id: "map_relays", label: "Show DERP relays", value: boolLabel(c.Map.ShowRelays), status: boolStatus(c.Map.ShowRelays),
+		desc: "Plot Tailscale DERP relay servers on the map. Press g on the Map page to toggle this quickly."})
+	add(settingItem{kind: setToggle, id: "map_labels", label: "Show labels", value: boolLabel(c.Map.ShowLabels), status: boolStatus(c.Map.ShowLabels),
+		desc: "Draw host and relay names next to markers. Press L on the Map page to toggle this quickly."})
+	add(settingItem{kind: setToggle, id: "map_grid", label: "Show lat/lon grid", value: boolLabel(c.Map.ShowGrid), status: boolStatus(c.Map.ShowGrid),
+		desc: "Draw faint latitude and longitude guide dots over the ocean."})
+	add(settingItem{kind: setToggle, id: "map_autofit", label: "Auto-fit view", value: boolLabel(c.Map.AutoFit), status: boolStatus(c.Map.AutoFit),
+		desc: "Automatically reframe the map around located devices when the terminal is resized or locations change. Panning or zooming manually pauses auto-fit until you press a."})
+
+	// Network ----------------------------------------------------------------
+	section("Network")
+	add(settingItem{kind: setNumber, id: "net_probe", label: "Probe timeout", value: fmt.Sprintf("%d ms", c.Network.ProbeTimeoutMS),
+		desc: "How long Tash waits for a Tashnet agent health probe before giving up."})
+	add(settingItem{kind: setNumber, id: "net_ttl", label: "Discovery TTL", value: fmt.Sprintf("%ds", c.Network.DiscoveryTTLSeconds),
+		desc: "Cached peer discoveries are kept for this long. Lower values find new devices sooner, higher values reduce network chatter."})
+	add(settingItem{kind: setNumber, id: "net_ping", label: "Ping timeout", value: fmt.Sprintf("%ds", c.Network.PingTimeoutSeconds),
+		desc: "Maximum time for tailscale ping when probing a device from the Network page."})
+
+	// Tashnet ----------------------------------------------------------------
+	section("Tashnet")
+	keyVal, keySt := a.tashnetKeyDisplay()
+	add(settingItem{kind: setText, id: "tashnet_key", label: "Network key", value: keyVal, status: keySt,
+		desc: "Shared secret that defines your private Tashnet. Every device with the same key can discover and message each other. The key is stored only in your local config file.",
+		hint: "enter paste key"})
+	add(settingItem{kind: setText, id: "tashnet_name", label: "Device name", value: c.Tashnet.Name,
+		desc: "Name announced to other Tashnet peers and attached to messages you send.",
+		hint: "enter rename"})
+	portDesc := "TCP port the local Tashnet agent listens on. All peers use the same port for discovery and API calls (default 47821)."
+	add(settingItem{kind: setText, id: "tashnet_port", label: "Agent port", value: fmt.Sprintf("%d", c.Tashnet.Port),
+		desc: portDesc, hint: "enter change 1024–65535"})
+	add(settingItem{kind: setToggle, id: "tashnet_discover", label: "Auto-discover peers", value: boolLabel(c.Tashnet.AutoDiscover), status: boolStatus(c.Tashnet.AutoDiscover),
+		desc: "Listen for and probe Tashnet agents on the tailnet during refresh. When off, peers are not discovered automatically."})
+	agentVal, agentSt := "stopped", "warn"
+	if a.demo {
+		if a.snap.Tashnet.AgentRunning {
+			agentVal, agentSt = "running", "ok"
+		}
+	} else if a.agent != nil && a.agent.Running() {
+		agentVal, agentSt = "running", "ok"
+	}
+	agentDesc := "The embedded agent serves hello, stats, message and file endpoints on your Tailscale IP. It is authenticated with a token derived from the network key; Tailscale's WireGuard tunnels provide encryption."
+	if a.demo {
+		agentDesc += " Agent control is simulated in demo mode."
+	}
+	add(settingItem{kind: setAction, id: "tashnet_agent", label: "Local agent", value: agentVal, status: agentSt,
+		desc: agentDesc, hint: "enter start / stop"})
+	add(settingItem{kind: setAction, id: "new_key", label: "Generate network key", value: "Generate",
+		desc: "Create a fresh random network key (tsk_ + 32 random bytes). Every other device must be updated with the new key before it can reconnect."})
+	add(settingItem{kind: setAction, id: "view_key", label: "Show key & join steps", value: "View",
+		desc: "Show the current network key, its public network ID and step-by-step instructions for joining another device."})
+
+	// Plugins ----------------------------------------------------------------
+	section("Plugins")
+	add(settingItem{kind: setToggle, id: "plugins_auto", label: "Auto-run plugins", value: boolLabel(c.Plugins.AutoRun), status: boolStatus(c.Plugins.AutoRun),
+		desc: "Run enabled plugins automatically on their interval during refresh. When off, plugins only run when you press o."})
+	add(settingItem{kind: setNumber, id: "plugins_timeout", label: "Plugin timeout", value: fmt.Sprintf("%ds", c.Plugins.TimeoutSeconds),
+		desc: "Default timeout for plugins whose manifest does not set one. A plugin that runs too long is stopped and marked failed."})
+	dirVal := "default"
+	if strings.TrimSpace(c.Plugins.Directory) != "" {
+		dirVal = "custom"
+	}
+	add(settingItem{kind: setText, id: "plugins_dir", label: "Plugins folder", value: dirVal,
+		desc: "Folder that holds one sub-folder per plugin, each with a plugin.json manifest. Currently: " + c.PluginDir() + ". Leave empty in the prompt to restore the default.",
+		hint: "enter set folder"})
+	add(settingItem{kind: setAction, id: "plugins_sample", label: "Create sample plugin", value: "Create",
+		desc: "Write a working starter plugin into the plugins folder. It displays the current time and is a safe template to copy for your own widgets."})
+	add(settingItem{kind: setAction, id: "plugins_reload", label: "Rescan plugins", value: "Rescan",
+		desc: "Re-read the plugins folder and refresh manifests and entry points. Do this after adding or editing a plugin."})
+	add(settingItem{kind: setAction, id: "plugins_open", label: "Open plugins folder", value: "Open",
+		desc: "Open the plugins folder in your system file manager."})
+
+	// Config & data ----------------------------------------------------------
+	section("Config & Data")
+	add(settingItem{kind: setAction, id: "save", label: "Save settings now", value: "Save",
+		desc: "Settings save automatically after every change. Use this to force a write or confirm the config file is writable."})
+	add(settingItem{kind: setAction, id: "backup", label: "Back up config file", value: "Backup",
+		desc: "Copy config.json next to itself with a timestamp (config.backup-YYYYMMDD-HHMMSS.json)."})
+	add(settingItem{kind: setAction, id: "open_config", label: "Open config folder", value: "Open",
+		desc: "Open the folder that contains config.json in your system file manager."})
+	add(settingItem{kind: setAction, id: "reset", label: "Reset settings", value: "Reset", status: "warn",
+		desc: "Restore appearance, modules, Deck cards, Map, Network and Plugins settings to their defaults. Your Tashnet key, device name, manual locations and plugin configuration are kept.",
+		hint: "enter reset (asks first)"})
+
+	return rows
+}
+
+func (a *App) settingSelectableIndices(rows []settingItem) []int {
+	var sel []int
+	for i, r := range rows {
+		if r.kind != setSection {
+			sel = append(sel, i)
+		}
+	}
+	return sel
+}
+
+// Updating -------------------------------------------------------------------
+
+func (a *App) settingsChanged(text string) tea.Cmd {
+	a.applyConfig()
+	var cmds []tea.Cmd
+	if text != "" {
+		cmds = append(cmds, a.setToast(text))
+	}
+	if err := a.saveConfig(); err != nil {
+		cmds = append(cmds, a.setToast("Could not save settings: "+err.Error()))
+	}
+	return tea.Batch(cmds...)
+}
+
+func (a *App) updateSettings(msg tea.KeyMsg) tea.Cmd {
+	key := msg.String()
+	rows := a.settingItems()
+	sel := a.settingSelectableIndices(rows)
+	if len(sel) == 0 {
+		return nil
+	}
+	cur := clampInt(a.settingsCursor, 0, len(sel)-1)
+	row := rows[sel[cur]]
+	step := maxInt(3, a.contentHeight()/3)
+	switch key {
+	case "up", "k":
+		a.settingsCursor = (cur - 1 + len(sel)) % len(sel)
+		return nil
+	case "down", "j":
+		a.settingsCursor = (cur + 1) % len(sel)
+		return nil
+	case "home", "g":
+		a.settingsCursor = 0
+		return nil
+	case "end", "G":
+		a.settingsCursor = len(sel) - 1
+		return nil
+	case "pgup":
+		a.settingsCursor = maxInt(0, cur-step)
+		return nil
+	case "pgdown":
+		a.settingsCursor = minInt(len(sel)-1, cur+step)
+		return nil
+	}
+	// Deck card rows: K / J move the card up or down in the Deck order.
+	if strings.HasPrefix(row.id, "card_") && (key == "K" || key == "J") {
+		dir := -1
+		if key == "J" {
+			dir = 1
+		}
+		return a.moveDeckCard(strings.TrimPrefix(row.id, "card_"), dir)
+	}
+	switch key {
+	case "left", "h", "-", "_":
+		return a.applySetting(row, -1)
+	case "right", "l", "+", "=", "enter", " ":
+		return a.applySetting(row, 1)
+	}
+	return nil
+}
+
+func (a *App) applySetting(row settingItem, dir int) tea.Cmd {
+	switch row.kind {
+	case setToggle:
+		return a.toggleSetting(row.id)
+	case setChoice:
+		return a.chooseSetting(row.id, dir)
+	case setNumber:
+		return a.adjustSettingNumber(row.id, dir)
+	case setText:
+		return a.promptForSetting(row.id)
+	case setAction:
+		return a.runSettingAction(row.id)
+	}
+	return nil
+}
+
+func (a *App) toggleSetting(id string) tea.Cmd {
+	c := &a.cfg
+	toast := ""
+	refresh := false
+	restartAgent := false
+	switch id {
+	case "compact":
+		c.Compact = !c.Compact
+		toast = "Compact layout " + boolLabel(c.Compact)
+	case "unicode":
+		c.UseUnicode = !c.UseUnicode
+		toast = "Unicode symbols " + boolLabel(c.UseUnicode)
+	case "borders":
+		c.ShowBorders = !c.ShowBorders
+		toast = "Panel borders " + boolLabel(c.ShowBorders)
+	case "clock":
+		c.ShowClock = !c.ShowClock
+		toast = "Header clock " + boolLabel(c.ShowClock)
+	case "animations":
+		c.Animations = !c.Animations
+		toast = "Animations " + boolLabel(c.Animations)
+	case "autohide":
+		c.AutoHideUnused = !c.AutoHideUnused
+		toast = "Auto-hide unused cards " + boolLabel(c.AutoHideUnused)
+	case "mod_docker":
+		c.Modules.Docker = !c.Modules.Docker
+		toast = "Docker module " + boolLabel(c.Modules.Docker)
+		refresh = true
+	case "mod_tailscale":
+		c.Modules.Tailscale = !c.Modules.Tailscale
+		toast = "Tailscale module " + boolLabel(c.Modules.Tailscale)
+		refresh = true
+	case "mod_tashnet":
+		c.Modules.Tashnet = !c.Modules.Tashnet
+		toast = "Tashnet module " + boolLabel(c.Modules.Tashnet)
+		refresh = true
+	case "mod_catalog":
+		c.Modules.Catalog = !c.Modules.Catalog
+		toast = "App Catalog module " + boolLabel(c.Modules.Catalog)
+	case "mod_plugins":
+		c.Modules.Plugins = !c.Modules.Plugins
+		toast = "Plugins module " + boolLabel(c.Modules.Plugins)
+		refresh = true
+	case "mod_map":
+		c.Modules.Map = !c.Modules.Map
+		toast = "Device Map module " + boolLabel(c.Modules.Map)
+		if c.Modules.Map && !c.Modules.Tailscale {
+			toast += " (needs Tailscale)"
+		}
+	case "map_relays":
+		c.Map.ShowRelays = !c.Map.ShowRelays
+		toast = "DERP relays " + boolLabel(c.Map.ShowRelays) + " on the map"
+	case "map_labels":
+		c.Map.ShowLabels = !c.Map.ShowLabels
+		toast = "Map labels " + boolLabel(c.Map.ShowLabels)
+	case "map_grid":
+		c.Map.ShowGrid = !c.Map.ShowGrid
+		toast = "Map grid " + boolLabel(c.Map.ShowGrid)
+	case "map_autofit":
+		c.Map.AutoFit = !c.Map.AutoFit
+		a.mapInit = false
+		a.mapManual = !c.Map.AutoFit
+		toast = "Map auto-fit " + boolLabel(c.Map.AutoFit)
+	case "tashnet_discover":
+		c.Tashnet.AutoDiscover = !c.Tashnet.AutoDiscover
+		toast = "Peer auto-discovery " + boolLabel(c.Tashnet.AutoDiscover)
+		refresh = true
+		restartAgent = true
+	case "plugins_auto":
+		c.Plugins.AutoRun = !c.Plugins.AutoRun
+		toast = "Plugin auto-run " + boolLabel(c.Plugins.AutoRun)
+		refresh = true
+	default:
+		if strings.HasPrefix(id, "card_") {
+			card := strings.TrimPrefix(id, "card_")
+			on := !deckCardShown(*c, card)
+			setDeckCardShown(c, card, on)
+			toast = deckCardTitle(card) + " card " + boolLabel(on)
+		}
+	}
+	if toast == "" {
+		return nil
+	}
+	a.applyConfig()
+	cmds := []tea.Cmd{a.setToast(toast)}
+	if err := a.saveConfig(); err != nil {
+		cmds = append(cmds, a.setToast("Could not save settings: "+err.Error()))
+	}
+	if restartAgent {
+		cmds = append(cmds, a.restartAgentIfRunning())
+	}
+	if refresh {
+		cmds = append(cmds, a.requestRefresh(false))
+	}
+	return tea.Batch(cmds...)
+}
+
+func (a *App) chooseSetting(id string, dir int) tea.Cmd {
+	switch id {
+	case "theme":
+		themes := config.Themes
+		idx := 0
+		for i, t := range themes {
+			if t == a.cfg.Theme {
+				idx = i
+				break
+			}
+		}
+		n := len(themes)
+		idx = (idx + dir + n) % n
+		a.cfg.Theme = themes[idx]
+		return a.settingsChanged("Theme: " + titleCase(a.cfg.Theme))
+	}
+	return nil
+}
+
+func (a *App) adjustSettingNumber(id string, dir int) tea.Cmd {
+	c := &a.cfg
+	toast := ""
+	refresh := false
+	switch id {
+	case "refresh":
+		cur := c.RefreshSeconds
+		next := cur
+		if dir > 0 {
+			next = refreshPresets[len(refreshPresets)-1]
+			for _, v := range refreshPresets {
+				if v > cur {
+					next = v
+					break
+				}
+			}
+		} else {
+			next = refreshPresets[0]
+			for i := len(refreshPresets) - 1; i >= 0; i-- {
+				if refreshPresets[i] < cur {
+					next = refreshPresets[i]
+					break
+				}
+			}
+		}
+		c.RefreshSeconds = next
+		toast = fmt.Sprintf("Background refresh every %ds", next)
+	case "net_probe":
+		c.Network.ProbeTimeoutMS = clampInt(c.Network.ProbeTimeoutMS+dir*100, 200, 5000)
+		toast = fmt.Sprintf("Probe timeout %d ms", c.Network.ProbeTimeoutMS)
+		refresh = true
+	case "net_ttl":
+		c.Network.DiscoveryTTLSeconds = clampInt(c.Network.DiscoveryTTLSeconds+dir*5, 5, 600)
+		toast = fmt.Sprintf("Discovery TTL %ds", c.Network.DiscoveryTTLSeconds)
+		refresh = true
+	case "net_ping":
+		c.Network.PingTimeoutSeconds = clampInt(c.Network.PingTimeoutSeconds+dir, 2, 60)
+		toast = fmt.Sprintf("Ping timeout %ds", c.Network.PingTimeoutSeconds)
+	case "plugins_timeout":
+		c.Plugins.TimeoutSeconds = clampInt(c.Plugins.TimeoutSeconds+dir, 2, 120)
+		toast = fmt.Sprintf("Plugin timeout %ds", c.Plugins.TimeoutSeconds)
+	default:
+		return nil
+	}
+	cmd := a.settingsChanged(toast)
+	if refresh {
+		return tea.Batch(cmd, a.requestRefresh(false))
+	}
+	return cmd
+}
+
+func (a *App) promptForSetting(id string) tea.Cmd {
+	switch id {
+	case "tashnet_key":
+		a.openPrompt("Tashnet Network Key",
+			"Paste the shared key that starts with tsk_ (tsk_ followed by 43 base64url characters). Every device using the same key joins the same private Tashnet.",
+			"", "set_tashnet_key")
+	case "tashnet_name":
+		a.openPrompt("Tashnet Device Name",
+			"Name announced to other Tashnet peers and attached to the messages you send.",
+			a.cfg.Tashnet.Name, "set_tashnet_name")
+	case "tashnet_port":
+		a.openPrompt("Tashnet Agent Port",
+			"TCP port the local Tashnet agent listens on (1024–65535). Every peer should use the same port. Default: 47821.",
+			fmt.Sprintf("%d", a.cfg.Tashnet.Port), "set_tashnet_port")
+	case "plugins_dir":
+		a.openPrompt("Plugins Folder",
+			"Folder holding one sub-folder per plugin with its plugin.json manifest. Leave empty to restore the default folder.",
+			a.cfg.Plugins.Directory, "set_plugin_dir")
+	}
+	return nil
+}
+
+func (a *App) openFolder(target string) tea.Cmd {
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		return a.setToast("Could not create folder: " + err.Error())
+	}
+	return a.openTarget(target)
+}
+
+func (a *App) runSettingAction(id string) tea.Cmd {
+	switch id {
+	case "new_key":
+		a.openConfirm("Generate Tashnet Network Key",
+			"Create a brand-new Tashnet network key? Every other device will need the new key before it can reconnect. The local agent restarts automatically if it is running.",
+			"new_key")
+		return nil
+	case "view_key":
+		return a.showKeyDetail()
+	case "tashnet_agent":
+		return a.toggleAgent()
+	case "plugins_sample":
+		return a.createSamplePlugin()
+	case "plugins_reload":
+		return a.reloadPlugins()
+	case "plugins_open":
+		return a.openFolder(a.cfg.PluginDir())
+	case "save":
+		a.applyConfig()
+		if err := a.saveConfig(); err != nil {
+			return a.setToast("Could not save settings: " + err.Error())
+		}
+		return a.setToast("Settings saved to " + a.configPathForHelp())
+	case "backup":
+		if a.cfgPath == "" {
+			return a.setToast("No config file is in use — nothing to back up")
+		}
+		if err := a.saveConfig(); err != nil {
+			return a.setToast("Could not save settings before backup: " + err.Error())
+		}
+		dst, err := config.Backup(a.cfgPath)
+		if err != nil {
+			return a.setToast("Backup failed: " + err.Error())
+		}
+		return a.setToast("Config backed up to " + filepath.Base(dst))
+	case "open_config":
+		dir := ""
+		if a.cfgPath != "" {
+			dir = filepath.Dir(a.cfgPath)
+		} else if d, err := platform.ConfigDir(); err == nil {
+			dir = d
+		}
+		if dir == "" {
+			return a.setToast("Config folder is not available")
+		}
+		return a.openFolder(dir)
+	case "reset":
+		a.openConfirm("Reset Settings",
+			"Restore appearance, modules, Deck cards, Map, Network and Plugins settings to their defaults? Your Tashnet key, device name, manual locations and plugin configuration are kept. No backup is made automatically.",
+			"reset_settings")
+		return nil
+	}
+	return nil
+}
+
+func (a *App) moveDeckCard(card string, dir int) tea.Cmd {
+	order := append([]string{}, a.cfg.Deck.Order...)
+	idx := -1
+	for i, id := range order {
+		if id == card {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return nil
+	}
+	next := idx + dir
+	if next < 0 {
+		return a.setToast(titleCase(deckCardTitle(card)) + " is already the first card")
+	}
+	if next >= len(order) {
+		return a.setToast(titleCase(deckCardTitle(card)) + " is already the last card")
+	}
+	order[idx], order[next] = order[next], order[idx]
+	a.cfg.Deck.Order = order
+	a.settingsCursor = maxInt(0, a.settingsCursor+dir)
+	word := "up"
+	if dir > 0 {
+		word = "down"
+	}
+	return a.settingsChanged(titleCase(deckCardTitle(card)) + " card moved " + word)
+}
+
+// View -----------------------------------------------------------------------
+
+func (a *App) settingsSectionRow(title string, inner int) string {
+	p := a.palette()
+	label := " " + strings.ToUpper(title) + " "
+	lw := ansi.StringWidth(label)
+	if lw >= inner {
+		return boldFG(p.Primary).Render(a.trunc(strings.ToUpper(title), inner))
+	}
+	return boldFG(p.Primary).Render(" "+strings.ToUpper(title)+" ") + fg(p.Faint).Render(strings.Repeat(a.sym("─", "-"), inner-lw))
+}
+
+func (a *App) settingRow(item settingItem, inner int, selected bool) string {
+	p := a.palette()
+	valW := clampInt(inner/3, 9, 26)
+	labelW := maxInt(4, inner-3-valW)
+	label := padRight(a.trunc(item.label, labelW), labelW)
+	val := padRight(a.trunc(item.value, valW), valW)
+	pointer := "  "
+	if selected {
+		pointer = a.sym("▸ ", "> ")
+	}
+	plain := a.trunc(pointer+label+" "+val, inner)
+	if selected {
+		return a.selectedRow(plain, inner, true, true)
+	}
+	valCol := p.Secondary
+	switch {
+	case item.kind == setToggle:
+		valCol = p.Faint
+		if item.value == "On" {
+			valCol = p.Good
+		}
+	case item.kind == setAction:
+		valCol = p.Accent
+	case item.status != "":
+		valCol = a.statusColor(item.status)
+	}
+	disp := fg(p.Faint).Render(pointer) + fg(p.Text).Render(label) + " "
+	if item.kind == setToggle && item.value == "On" {
+		disp += boldFG(valCol).Render(val)
+	} else if item.status == "warn" || item.status == "err" {
+		disp += boldFG(valCol).Render(val)
+	} else {
+		disp += fg(valCol).Render(val)
+	}
+	return padRight(hardClip(disp, inner), inner)
+}
+
+func (a *App) settingsListPanel(w, totalH int) []string {
+	p := a.palette()
+	inner := a.boxInnerW(w)
+	bodyH := maxInt(1, totalH-a.boxChromeH())
+	rows := a.settingItems()
+	sel := a.settingSelectableIndices(rows)
+	cur := 0
+	if len(sel) > 0 {
+		cur = clampInt(a.settingsCursor, 0, len(sel)-1)
+		a.settingsCursor = cur
+	}
+	meta := ""
+	if len(sel) > 0 {
+		meta = a.txt(fmt.Sprintf("%d of %d · %s", cur+1, len(sel), titleCase(a.cfg.Theme)))
+	}
+	curRow := -1
+	if cur < len(sel) {
+		curRow = sel[cur]
+	}
+	start := 0
+	if curRow >= 0 {
+		start = windowAround(curRow, len(rows), bodyH)
+		// Pull in the section heading just above the window when possible.
+		if start > 0 {
+			for head := start; head >= maxInt(0, start-3); head-- {
+				if rows[head].kind == setSection {
+					if curRow-head+1 <= bodyH {
+						start = head
+					}
+					break
+				}
+			}
+		}
+	}
+	end := minInt(len(rows), start+bodyH)
+	var body []string
+	for i := start; i < end; i++ {
+		row := rows[i]
+		if row.kind == setSection {
+			body = append(body, a.settingsSectionRow(row.label, inner))
+		} else {
+			body = append(body, a.settingRow(row, inner, i == curRow))
+		}
+	}
+	if len(body) == 0 {
+		body = append(body, " "+fg(p.Muted).Render("No settings available."))
+	}
+	body = fitLines(body, bodyH)
+	// Scroll indicator when there are rows hidden below.
+	if end < len(rows) && bodyH >= 2 {
+		more := fmt.Sprintf("%s %d more", a.sym("↓", "v"), len(rows)-end)
+		body[bodyH-1] = fg(p.Faint).Render(padRight(a.trunc(more, inner-1), inner))
+	}
+	return a.box("Settings", meta, w, true, body, bodyH)
+}
+
+func (a *App) settingsInfoPanel(w, totalH int) []string {
+	p := a.palette()
+	inner := a.boxInnerW(w)
+	bodyH := maxInt(1, totalH-a.boxChromeH())
+	rows := a.settingItems()
+	sel := a.settingSelectableIndices(rows)
+	meta := ""
+	var body []string
+	wrapW := maxInt(8, inner-2)
+	if len(sel) > 0 {
+		cur := clampInt(a.settingsCursor, 0, len(sel)-1)
+		row := rows[sel[cur]]
+		group := row.group
+		if group == "" {
+			for i := sel[cur]; i >= 0; i-- {
+				if rows[i].kind == setSection {
+					group = rows[i].label
+					break
+				}
+			}
+		}
+		meta = strings.ToUpper(group)
+		body = append(body, " "+fg(p.Faint).Render(strings.ToUpper(group)))
+		body = append(body, " "+boldFG(p.Text).Render(a.trunc(row.label, maxInt(6, inner-1))))
+
+		val := row.value
+		valCol := p.Secondary
+		if row.kind == setToggle {
+			valCol = p.Faint
+			if val == "On" {
+				valCol = p.Good
+			}
+		} else if row.kind == setAction {
+			valCol = p.Accent
+		}
+		if row.status != "" && row.kind != setToggle {
+			valCol = a.statusColor(row.status)
+		}
+		body = append(body, " "+boldFG(valCol).Render(a.trunc(val, maxInt(6, inner-1))))
+		body = append(body, "")
+		for _, l := range wrapText(row.desc, wrapW) {
+			body = append(body, " "+fg(p.Muted).Render(l))
+		}
+		if row.hint != "" {
+			body = append(body, "")
+			for _, l := range wrapText("Keys  "+a.txt(a.arrowsText(row.hint)), wrapW) {
+				body = append(body, " "+fg(p.Faint).Render(l))
+			}
+		}
+
+		if row.id == "theme" {
+			body = append(body, "", a.sectionRule("PALETTE", -1, inner))
+			pal := a.palette()
+			swatches := [][2]string{
+				{"Primary", pal.Primary}, {"Secondary", pal.Secondary},
+				{"Accent", pal.Accent}, {"Good", pal.Good},
+				{"Warn", pal.Warn}, {"Bad", pal.Bad},
+			}
+			perLine := 1
+			if inner >= 32 {
+				perLine = 2
+			}
+			chunkW := 14
+			for i := 0; i < len(swatches); i += perLine {
+				line := " "
+				for j := i; j < minInt(i+perLine, len(swatches)) && j-i < perLine; j++ {
+					if j > i {
+						line += "  "
+					}
+					sw := bgFg(swatches[j][1], "#0B0D14").Render("  ") + " " + fg(p.Text).Render(padRight(swatches[j][0], 10))
+					line += sw
+				}
+				body = append(body, line)
+			}
+			_ = chunkW
+		}
+
+		// Files block: helpful regardless of the selected row.
+		body = append(body, "", a.sectionRule("FILES", -1, inner))
+		fileKV := func(label, value string) {
+			lines := wrapText(value, maxInt(6, inner-2))
+			for i, l := range lines {
+				if i == 0 {
+					body = append(body, " "+boldFG(p.Secondary).Render(padRight(label, 8))+" "+fg(p.Muted).Render(l))
+				} else {
+					body = append(body, " "+strings.Repeat(" ", 8)+" "+fg(p.Muted).Render(l))
+				}
+			}
+		}
+		fileKV("Config", a.configPathForHelp())
+		fileKV("Data", a.cfg.DataDir())
+		fileKV("Plugins", a.cfg.PluginDir())
+	} else {
+		body = append(body, " "+fg(p.Muted).Render("Nothing selected."))
+	}
+	return a.box("Setting Info", meta, w, false, fitLines(body, bodyH), bodyH)
+}
+
+func (a *App) viewSettings(width, height int) []string {
+	if width >= 92 {
+		sideW := clampInt(width*32/100, 30, 42)
+		listW := width - sideW - 1
+		return hjoin(1, a.settingsListPanel(listW, height), a.settingsInfoPanel(sideW, height))
+	}
+	return a.settingsListPanel(width, height)
+}

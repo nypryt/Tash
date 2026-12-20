@@ -1,0 +1,57 @@
+name: tash-immich
+services:
+  immich-server:
+    image: ghcr.io/immich-app/immich-server:release
+    container_name: tash-immich-server
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=immich"
+    ports:
+      - "{{web}}:2283"
+    environment:
+      - "TZ={{tz}}"
+      - "DB_HOSTNAME=database"
+      - "DB_USERNAME=immich"
+      - "DB_PASSWORD=tashimmich"
+      - "DB_DATABASE_NAME=immich"
+      - "REDIS_HOSTNAME=redis"
+    volumes:
+      - "{{data}}/upload:/usr/src/app/upload"
+    depends_on:
+      redis:
+        condition: service_healthy
+      database:
+        condition: service_healthy
+  immich-machine-learning:
+    image: ghcr.io/immich-app/immich-machine-learning:release
+    container_name: tash-immich-ml
+    restart: unless-stopped
+    environment:
+      - "TZ={{tz}}"
+    volumes:
+      - "{{data}}/model-cache:/cache"
+  redis:
+    image: redis:6.2-alpine
+    container_name: tash-immich-redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  database:
+    image: tensorchord/pgvecto-rs:pg14-v0.2.0
+    container_name: tash-immich-db
+    restart: unless-stopped
+    environment:
+      - "POSTGRES_PASSWORD=tashimmich"
+      - "POSTGRES_USER=immich"
+      - "POSTGRES_DB=immich"
+    volumes:
+      - "{{data}}/pgdata:/var/lib/postgresql/data"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U immich -d immich"]
+      interval: 10s
+      timeout: 5s
+      retries: 10

@@ -1,0 +1,11 @@
+name: tash-excalidraw
+services:
+  excalidraw:
+    image: excalidraw/excalidraw:latest
+    container_name: tash-excalidraw
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=excalidraw"
+    ports:
+      - "{{web}}:80"

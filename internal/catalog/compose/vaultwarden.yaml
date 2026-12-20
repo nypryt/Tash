@@ -1,0 +1,16 @@
+name: tash-vaultwarden
+services:
+  vaultwarden:
+    image: vaultwarden/server:latest
+    container_name: tash-vaultwarden
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=vaultwarden"
+    ports:
+      - "{{web}}:80"
+    environment:
+      - "TZ={{tz}}"
+      - "SIGNUPS_ALLOWED=true"
+    volumes:
+      - "{{data}}/data:/data"

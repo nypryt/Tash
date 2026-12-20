@@ -1,0 +1,19 @@
+name: tash-syncthing
+services:
+  syncthing:
+    image: syncthing/syncthing:latest
+    container_name: tash-syncthing
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=syncthing"
+    ports:
+      - "{{web}}:8384"
+      - "{{sync}}:22000/tcp"
+      - "{{syncudp}}:22000/udp"
+    environment:
+      - "PUID={{puid}}"
+      - "PGID={{pgid}}"
+      - "TZ={{tz}}"
+    volumes:
+      - "{{data}}/syncthing:/var/syncthing"

@@ -1,0 +1,11 @@
+name: tash-it-tools
+services:
+  it-tools:
+    image: corentinth/it-tools:latest
+    container_name: tash-it-tools
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=it-tools"
+    ports:
+      - "{{web}}:80"

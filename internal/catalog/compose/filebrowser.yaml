@@ -1,0 +1,16 @@
+name: tash-filebrowser
+services:
+  filebrowser:
+    image: filebrowser/filebrowser:latest
+    container_name: tash-filebrowser
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=filebrowser"
+    ports:
+      - "{{web}}:80"
+    environment:
+      - "TZ={{tz}}"
+    volumes:
+      - "{{data}}/srv:/srv"
+      - "{{data}}/filebrowser.db:/database.db"

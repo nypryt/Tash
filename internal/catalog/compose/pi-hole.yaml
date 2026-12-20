@@ -1,0 +1,20 @@
+name: tash-pi-hole
+services:
+  pihole:
+    image: pihole/pihole:latest
+    container_name: tash-pi-hole
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=pi-hole"
+    ports:
+      - "{{web}}:80"
+      - "{{dns}}:53/tcp"
+      - "{{dnsudp}}:53/udp"
+    environment:
+      - "TZ={{tz}}"
+      - "FTLCONF_webserver_api_password=changeme"
+      - "FTLCONF_dns_listeningMode=all"
+    volumes:
+      - "{{data}}/etc-pihole:/etc/pihole"
+      - "{{data}}/etc-dnsmasq.d:/etc/dnsmasq.d"

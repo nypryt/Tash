@@ -1,0 +1,18 @@
+name: tash-mealie
+services:
+  mealie:
+    image: ghcr.io/mealie-recipes/mealie:latest
+    container_name: tash-mealie
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=mealie"
+    ports:
+      - "{{web}}:9000"
+    environment:
+      - "PUID={{puid}}"
+      - "PGID={{pgid}}"
+      - "TZ={{tz}}"
+      - "ALLOW_SIGNUP=true"
+    volumes:
+      - "{{data}}/data:/app/data"

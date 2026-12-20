@@ -1,0 +1,16 @@
+name: tash-prometheus
+services:
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: tash-prometheus
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=prometheus"
+    ports:
+      - "{{web}}:9090"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+    volumes:
+      - "{{data}}/data:/prometheus"

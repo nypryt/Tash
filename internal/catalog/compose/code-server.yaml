@@ -1,0 +1,17 @@
+name: tash-code-server
+services:
+  code-server:
+    image: codercom/code-server:latest
+    container_name: tash-code-server
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=code-server"
+    ports:
+      - "{{web}}:8080"
+    environment:
+      - "TZ={{tz}}"
+      - "PASSWORD=changeme"
+    volumes:
+      - "{{data}}/config:/home/coder/.config"
+      - "{{data}}/projects:/home/coder/projects"

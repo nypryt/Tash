@@ -1,0 +1,23 @@
+name: tash-netdata
+services:
+  netdata:
+    image: netdata/netdata:stable
+    container_name: tash-netdata
+    restart: unless-stopped
+    pid: host
+    labels:
+      - "tash.managed=true"
+      - "tash.app=netdata"
+    ports:
+      - "{{web}}:19999"
+    environment:
+      - "TZ={{tz}}"
+      - "DOCKER_HOST=unix:///var/run/docker.sock"
+    volumes:
+      - "{{data}}/config:/etc/netdata"
+      - "{{data}}/lib:/var/lib/netdata"
+      - "{{data}}/cache:/var/cache/netdata"
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+      - "/proc:/host/proc:ro"
+      - "/sys:/host/sys:ro"
+      - "/etc/os-release:/host/etc/os-release:ro"
