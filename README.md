@@ -313,4 +313,4 @@ The UI test suite renders every page across wide, narrow and tiny terminals (dow
 
 Copyright © 2026 Tash Project. All rights reserved.
 
-Tash is released under the [Apache 2.0 License](LICENSE). It is built with Go and open-source packages including Bubble Tea, Lip Gloss, gopsutil, go-runewidth, termenv and x/ansi; their licenses and trademarks belong to their respective authors.
+Tash is released under the [PolyFoam Non-Commercial License](LICENSE). It is built with Go and open-source packages including Bubble Tea, Lip Gloss, gopsutil, go-runewidth, termenv and x/ansi; their licenses and trademarks belong to their respective authors.
