@@ -15,11 +15,7 @@
 │  ⓘ About       8   │ │ 5 peers on this Tashnet · 5 total   │ │ ● jellyfin   ● tash-pi-hole   ● …     │
 ```
 
-<<<<<<< HEAD
  > -> Run `tash render --demo --page deck` , or `tash --demo` to explore the live dashboard with simulated data.
-=======
- > -> Run `tash render --demo --page deck`, or `tash --demo` to explore the live dashboard with simulated data.
->>>>>>> c6b5e7a (Fix catalog scrolling and add NAS feature)
 
 ---
 
