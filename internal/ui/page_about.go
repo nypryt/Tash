@@ -23,6 +23,9 @@ func (a *App) updateAbout(key string) tea.Cmd {
 		return a.openTarget(version.DocsURL)
 	case "i":
 		return a.openTarget(version.IssuesURL)
+	case "l":
+		a.openLegal()
+		return nil
 	}
 	return nil
 }
@@ -97,7 +100,7 @@ func (a *App) aboutLeftLines(inner int) []string {
 	body = append(body, "")
 
 	intro := "Tash is an all-in-one terminal dashboard for the machines and services behind your network. " +
-		"Docker, Tailscale, Tashnet, a curated app catalog, custom plugins and a zoomable world map live together " +
+		"Docker, Tailscale, Tashnet, shared NAS storage, a curated app catalog, custom plugins and a zoomable world map live together " +
 		"in one fast, keyboard-driven window on Windows, macOS and Linux."
 	for _, l := range wrapText(intro, wrapW) {
 		body = append(body, "  "+fg(p.Muted).Render(l))
@@ -110,8 +113,9 @@ func (a *App) aboutLeftLines(inner int) []string {
 		{"Docker", "containers, stacks and images with start, stop, restart, live logs and removal."},
 		{"Tailscale", "tailnet devices, online state, DERP relays, latency pings and shared locations."},
 		{"Catalog", "30 embedded self-hosted apps with curated Compose templates and native install plans for every OS — works offline."},
+		{"NAS", "shared storage on tab 6: browse, upload, download and manage files on any Tashnet peer, with a configurable space allocation."},
 		{"Plugins", "drop-in scripts that return widgets as JSON; create the bundled sample to start your own."},
-		{"Device Map", "an offline, zoomable world map that plots tailnet devices and DERP relays with no external tiles."},
+		{"Device Map", "an offline, zoomable world map with embedded land polygons that plots tailnet devices and DERP relays with no external tiles."},
 		{"Settings", "themes, compact layout, ASCII fallback, module visibility, map tuning and per-card Deck control."},
 	}
 	for _, f := range features {
@@ -162,12 +166,17 @@ func (a *App) aboutInfoLines(inner int) []string {
 	kv("Commit", version.Commit)
 	kv("Built", version.Date)
 	kv("Runtime", fmt.Sprintf("%s · %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH))
+	kv("Owner", version.Company)
+	kv("Creators", version.CreatorsLine())
+	kv("License", version.LicenseName+" ("+version.License+")")
+	kv("Terms", "v"+version.TermsVer)
 	kv("Config", fmt.Sprintf("schema v%d", version.SchemaVer))
 
 	section("FOLDERS")
 	kv("Config", a.configPathForHelp())
 	kv("Data", a.cfg.DataDir())
 	kv("Plugins", a.cfg.PluginDir())
+	kv("NAS", a.cfg.NASDir())
 
 	section("EMBEDDED CONTENT")
 	if n := len(a.catalog.Apps); n > 0 {
@@ -189,17 +198,18 @@ func (a *App) aboutInfoLines(inner int) []string {
 		kv("Catalog", "no catalog data loaded")
 	}
 	kv("Tashnet", fmt.Sprintf("protocol v%d · default port %d · keys %s…", version.Protocol, tashnet.DefaultPort, tashnet.KeyPrefix))
-	kv("Map", "offline continent outlines, no tile downloads")
+	kv("Map", "offline world map · embedded land polygons, no tile downloads")
 
 	section("LINKS")
 	kv("Website", version.RepoURL)
 	kv("Docs", version.DocsURL)
 	kv("Issues", version.IssuesURL)
-	body = append(body, "  "+fg(p.Faint).Render(a.trunc(a.txt("o website · d docs · i issues"), maxInt(4, inner-2))))
+	body = append(body, "  "+fg(p.Faint).Render(a.trunc(a.txt("o website · d docs · i issues · l terms & license"), maxInt(4, inner-2))))
 
 	section("LICENSE & COPYRIGHT")
-	body = append(body, "  "+boldFG(p.Text).Render(version.License+" License"))
-	para("Tash is free and open-source software released under the MIT License. Permission is granted to use, copy, modify and distribute it; see the LICENSE file in the repository for the full terms.")
+	body = append(body, "  "+boldFG(p.Text).Render(version.LicenseName+" ("+version.License+")"))
+	para("Tash is free and open-source software released under the Apache License, Version 2.0. You may use, modify and distribute it under the terms of that license; see the LICENSE file for the full text.")
+	para("Use of Tash is also subject to the Tash Terms & Conditions (v" + version.TermsVer + "), including the \"as is\" warranty disclaimer and limitation of liability: Nypr Studioz, Opencode and Nypr are not responsible for any damage arising from the installation or use of Tash. Review TERMS.md or run `tash terms`.")
 	para("Built with Go and open-source packages including Bubble Tea, Lip Gloss, gopsutil and go-runewidth. Their licenses and trademarks belong to their respective authors.")
 	body = append(body, "", "  "+fg(p.Faint).Render(a.txt(version.Copyright)))
 	return body

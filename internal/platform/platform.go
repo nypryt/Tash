@@ -60,6 +60,7 @@ func DataDir() (string, error)    { return subdir("data") }
 func StacksDir() (string, error)  { return subdir("stacks") }
 func PluginsDir() (string, error) { return subdir("plugins") }
 func InboxDir() (string, error)   { return subdir("inbox") }
+func NASDir() (string, error)     { return subdir("nas") }
 func LogsDir() (string, error)    { return subdir("logs") }
 func CacheDir() (string, error)   { return subdir("cache") }
 

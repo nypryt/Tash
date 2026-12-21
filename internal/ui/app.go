@@ -37,6 +37,7 @@ const (
 	PageDocker
 	PageCatalog
 	PageMap
+	PageNAS
 	PagePlugins
 	PageSettings
 	PageAbout
@@ -44,7 +45,7 @@ const (
 
 var pageTitles = map[Page]string{
 	PageDeck: "Deck", PageNetwork: "Network", PageDocker: "Docker", PageCatalog: "Catalog",
-	PageMap: "Map", PagePlugins: "Plugins", PageSettings: "Settings", PageAbout: "About",
+	PageMap: "Map", PageNAS: "NAS", PagePlugins: "Plugins", PageSettings: "Settings", PageAbout: "About",
 }
 
 var pageIcons = map[Page][2]string{
@@ -53,6 +54,7 @@ var pageIcons = map[Page][2]string{
 	PageDocker:   {"▣", "#"},
 	PageCatalog:  {"▤", "+"},
 	PageMap:      {"◎", "@"},
+	PageNAS:      {"▦", "N"},
 	PagePlugins:  {"✦", "*"},
 	PageSettings: {"⚙", "%"},
 	PageAbout:    {"ⓘ", "i"},
@@ -125,6 +127,16 @@ type App struct {
 	mapSig    string
 	mapFitW   int
 	mapFitH   int
+
+	nasCursor  int
+	nasDir     string
+	nasList    *tashnet.NASList
+	nasInfo    tashnet.NASInfo
+	nasLoaded  bool
+	nasBusy    bool
+	nasErr     string
+	nasTarget  int
+	nasPeerKey string
 
 	pluginCursor int
 
@@ -234,6 +246,9 @@ func (a *App) navItems() []NavItem {
 	if a.cfg.Modules.Map && a.cfg.Modules.Tailscale {
 		add(PageMap)
 	}
+	if a.cfg.Modules.Tashnet {
+		add(PageNAS)
+	}
 	if a.cfg.Modules.Plugins {
 		add(PagePlugins)
 	}
@@ -266,6 +281,9 @@ func (a *App) gotoPage(p Page) tea.Cmd {
 		a.mapManual = false
 	}
 	a.clampCursors()
+	if p == PageNAS {
+		return a.ensureNASLoaded()
+	}
 	return nil
 }
 
@@ -592,6 +610,43 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, a.requestRefresh(false))
 		return a, tea.Batch(cmds...)
 
+	case nasLoadedMsg:
+		a.nasBusy = false
+		if msg.key != a.nasTargetKey() || msg.dir != a.nasDir {
+			return a, nil // stale response for a folder we already left
+		}
+		a.nasInfo = msg.info
+		a.nasErr = ""
+		if msg.err != nil {
+			a.nasList = nil
+			a.nasErr = msg.err.Error()
+			a.nasLoaded = true
+			if msg.info.Enabled || msg.info.QuotaBytes > 0 {
+				a.nasInfo = msg.info
+			}
+			return a, nil
+		}
+		a.nasList = msg.list
+		a.nasLoaded = true
+		if msg.list != nil {
+			a.nasInfo = msg.list.Info
+		}
+		a.nasCursor = clampInt(a.nasCursor, 0, maxInt(0, len(a.nasEntries())-1))
+		return a, nil
+
+	case nasActionMsg:
+		a.nasBusy = false
+		if msg.err != nil {
+			return a, a.setToast(msg.what + " failed: " + nasErrText(msg.err))
+		}
+		cmds := []tea.Cmd{a.setToast(msg.detail)}
+		if msg.reload {
+			if cmd := a.ensureNASLoaded(); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
+		}
+		return a, tea.Batch(cmds...)
+
 	case openErrMsg:
 		if msg.err != nil {
 			return a, a.setToast("Could not open: " + msg.err.Error())
@@ -632,6 +687,7 @@ func (a *App) clampCursors() {
 	a.dockerCursor = clampInt(a.dockerCursor, 0, maxInt(0, a.dockerListLen()-1))
 	a.netCursor = clampInt(a.netCursor, 0, maxInt(0, len(a.netEntries())-1))
 	a.mapCursor = clampInt(a.mapCursor, -1, maxInt(-1, len(a.mapPoints())-1))
+	a.nasClamp()
 	statuses := a.pluginStatuses()
 	a.pluginCursor = clampInt(a.pluginCursor, 0, maxInt(0, len(statuses)-1))
 	rows := a.settingItems()
@@ -681,7 +737,7 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return a, a.cyclePage(1)
 	case "shift+tab":
 		return a, a.cyclePage(-1)
-	case "1", "2", "3", "4", "5", "6", "7", "8":
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
 		p := Page(int(key[0] - '1'))
 		return a, a.gotoPage(p)
 	case "esc":
@@ -705,6 +761,8 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		cmd = a.updateCatalog(msg)
 	case PageMap:
 		cmd = a.updateMap(msg)
+	case PageNAS:
+		cmd = a.updateNAS(msg)
 	case PagePlugins:
 		cmd = a.updatePlugins(key)
 	case PageSettings:
@@ -912,7 +970,9 @@ type commandItem struct {
 var paletteCommands = []commandItem{
 	{"deck", "Open the Deck"}, {"network", "Open Network (Tailscale & Tashnet)"},
 	{"docker", "Open Docker"}, {"catalog", "Open App Catalog"},
-	{"map", "Open the world Device Map"}, {"plugins", "Open Plugins"},
+	{"map", "Open the world Device Map"},
+	{"nas", "Open the Tashnet NAS (shared storage)"},
+	{"plugins", "Open Plugins"},
 	{"settings", "Open Settings"}, {"about", "Open About"},
 	{"refresh", "Refresh all data now"}, {"theme", "Cycle color theme"},
 	{"agent", "Start or stop the local Tashnet agent"},
@@ -954,6 +1014,8 @@ func (a *App) runCommand(id string) tea.Cmd {
 		return a.gotoPage(PageCatalog)
 	case "map":
 		return a.gotoPage(PageMap)
+	case "nas":
+		return a.gotoPage(PageNAS)
 	case "plugins":
 		return a.gotoPage(PagePlugins)
 	case "settings":
@@ -1032,6 +1094,24 @@ func (a *App) commitPrompt(action, value string) tea.Cmd {
 		restart := a.restartAgentIfRunning()
 		text := a.setToast("Tashnet device name set to " + value)
 		return tea.Batch(cmd, restart, text)
+	case action == "nas_quota":
+		if a.demo {
+			return a.setToast("Demo mode — NAS changes are simulated")
+		}
+		bytes, err := tashnet.ParseNASQuota(value)
+		if err != nil {
+			return a.setToast("Invalid quota: " + err.Error())
+		}
+		a.cfg.NAS.QuotaBytes = bytes
+		cmd := a.commitConfig()
+		restart := a.restartAgentIfRunning()
+		text := a.setToast("NAS space allocation set to " + tashnet.FormatNASBytes(bytes))
+		reload := a.ensureNASLoaded()
+		return tea.Batch(cmd, restart, text, reload)
+	case action == "nas_mkdir":
+		return a.nasMkdir(value)
+	case action == "nas_upload":
+		return a.nasUpload(value)
 	case strings.HasPrefix(action, "send_msg:"):
 		parts := strings.Split(strings.TrimPrefix(action, "send_msg:"), "|")
 		if len(parts) != 3 {
@@ -1106,6 +1186,8 @@ func (a *App) runConfirm(action string) tea.Cmd {
 		return tea.Batch(cmd, text, refresh)
 	case action == "restart_agent":
 		return a.restartAgentIfRunning()
+	case strings.HasPrefix(action, "nas_delete|"):
+		return a.nasDeleteFromAction(strings.TrimPrefix(action, "nas_delete|"))
 	case strings.HasPrefix(action, "uninstall:"):
 		id := strings.TrimPrefix(action, "uninstall:")
 		if app, ok := a.catalog.Get(id); ok {

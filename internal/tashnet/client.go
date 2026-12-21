@@ -119,6 +119,10 @@ func Probe(ctx context.Context, ip string, port int, timeout time.Duration) (*He
 }
 
 func doJSON(ctx context.Context, method, ip string, port int, key, path string, payload any, dialTimeout, overall time.Duration) (int, []byte, error) {
+	return doJSONLimit(ctx, method, ip, port, key, path, payload, dialTimeout, overall, 1<<20)
+}
+
+func doJSONLimit(ctx context.Context, method, ip string, port int, key, path string, payload any, dialTimeout, overall time.Duration, maxBytes int64) (int, []byte, error) {
 	var body io.Reader
 	if payload != nil {
 		b, err := json.Marshal(payload)
@@ -154,7 +158,13 @@ func doJSON(ctx context.Context, method, ip string, port int, key, path string, 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return resp.StatusCode, nil, statusError(resp)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if maxBytes <= 0 {
+		maxBytes = 1 << 20
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err == nil && int64(len(data)) > maxBytes {
+		return resp.StatusCode, nil, errors.New("agent response is too large")
+	}
 	return resp.StatusCode, data, err
 }
 

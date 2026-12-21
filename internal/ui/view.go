@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -21,7 +22,35 @@ func (a *App) View() string {
 	if !a.cfg.UseUnicode {
 		frame = asciiOnlyFrame(frame)
 	}
+	// Belt and braces: no line may ever reach the terminal's final column
+	// (see layoutWidth). The layout already fits within width-1, so this is a
+	// no-op unless a view forgets to size itself.
+	if a.width > 1 && os.Getenv("TASH_DBG_FULLWIDTH") != "1" {
+		parts := strings.Split(frame, "\n")
+		for i, l := range parts {
+			if ansi.StringWidth(l) > a.width-1 {
+				parts[i] = ansi.Truncate(l, a.width-1, "")
+			}
+		}
+		frame = strings.Join(parts, "\n")
+	}
 	return frame
+}
+
+// layoutWidth is the number of columns the UI draws into. The terminal's last
+// column is deliberately left untouched: a rendered line that fills the final
+// cell leaves many terminals (notably Windows Terminal / ConPTY) in a
+// pending-wrap state, and when Bubble Tea's renderer skips unchanged lines with
+// a bare cursor-down escape the cursor drifts, shifting the frame up and
+// leaving stale rows from the previous page behind.
+func (a *App) layoutWidth() int {
+	if os.Getenv("TASH_DBG_FULLWIDTH") == "1" {
+		return maxInt(1, a.width)
+	}
+	if a.width <= 1 {
+		return maxInt(1, a.width)
+	}
+	return a.width - 1
 }
 
 func (a *App) view() string {
@@ -31,9 +60,10 @@ func (a *App) view() string {
 	if a.width < 64 || a.height < 16 {
 		return a.renderTooSmall()
 	}
-	narrow := a.width < 92
-	header := a.renderHeader(a.width)
-	footer := a.renderFooter(a.width)
+	w := a.layoutWidth()
+	narrow := w < 92
+	header := a.renderHeader(w)
+	footer := a.renderFooter(w)
 	navBar := 0
 	if narrow {
 		navBar = 1
@@ -44,35 +74,35 @@ func (a *App) view() string {
 	}
 	var body []string
 	if narrow {
-		body = append(body, padRight(hardClip(a.renderNavStrip(a.width), a.width), a.width))
-		body = append(body, fitViewLines(a.renderMain(a.width, contentH), a.width, contentH)...)
+		body = append(body, padRight(hardClip(a.renderNavStrip(w), w), w))
+		body = append(body, fitViewLines(a.renderMain(w, contentH), w, contentH)...)
 	} else {
-		mainW := a.width - sidebarWidth - 1
+		mainW := w - sidebarWidth - 1
 		side := a.renderSidebar(sidebarWidth, contentH)
 		main := a.renderMain(mainW, contentH)
 		joined := hjoin(1, side, main)
-		body = fitViewLines(joined, a.width, contentH)
+		body = fitViewLines(joined, w, contentH)
 	}
 	lines := make([]string, 0, a.height)
-	lines = append(lines, padRight(hardClip(header, a.width), a.width))
+	lines = append(lines, padRight(hardClip(header, w), w))
 	lines = append(lines, body...)
-	lines = append(lines, padRight(hardClip(footer, a.width), a.width))
-	return strings.Join(fitViewLines(lines, a.width, a.height), "\n")
+	lines = append(lines, padRight(hardClip(footer, w), w))
+	return strings.Join(fitViewLines(lines, w, a.height), "\n")
 }
 
 func (a *App) renderTooSmall() string {
 	p := a.palette()
-	w, h := maxInt(1, a.width), maxInt(1, a.height)
-	textW := maxInt(4, minInt(w-2, 70))
+	lw, h := a.layoutWidth(), maxInt(1, a.height)
+	textW := maxInt(4, minInt(lw-2, 70))
 	lines := []string{
-		centerText(boldFG(p.Primary).Render("TASH"), w),
+		centerText(boldFG(p.Primary).Render("TASH"), lw),
 		"",
 	}
 	for _, l := range wrapText("The terminal is a little too small.", textW) {
-		lines = append(lines, centerText(fg(p.Text).Render(l), w))
+		lines = append(lines, centerText(fg(p.Text).Render(l), lw))
 	}
-	for _, l := range wrapText(a.txt(fmt.Sprintf("Current %d×%d — please resize to at least 64×16.", w, h)), textW) {
-		lines = append(lines, centerText(fg(p.Muted).Render(l), w))
+	for _, l := range wrapText(a.txt(fmt.Sprintf("Current %d×%d — please resize to at least 64×16.", maxInt(1, a.width), h)), textW) {
+		lines = append(lines, centerText(fg(p.Muted).Render(l), lw))
 	}
 	// Center vertically inside the available height and clip any overflow so
 	// the frame always fits the terminal (important for Bubble Tea's alt screen).
@@ -82,10 +112,10 @@ func (a *App) renderTooSmall() string {
 	top := (h - len(lines)) / 2
 	out := make([]string, 0, h)
 	for i := 0; i < top; i++ {
-		out = append(out, padRight("", w))
+		out = append(out, padRight("", lw))
 	}
 	out = append(out, lines...)
-	return strings.Join(fitViewLines(out, w, h), "\n")
+	return strings.Join(fitViewLines(out, lw, h), "\n")
 }
 
 func hardClip(s string, w int) string {
@@ -268,7 +298,7 @@ func (a *App) renderSidebar(width, height int) []string {
 
 	body = fitLines(body, bodyH)
 	if bodyH >= 8 {
-		foot := " " + version.AppName + " " + version.Version + "  " + a.sym("©", "(c)") + " 2026 Tash"
+		foot := " " + version.AppName + " " + version.Version + " " + a.sym("©", "(c)") + " " + version.Company
 		body[bodyH-1] = fg(p.Faint).Render(a.trunc(foot, inner))
 	}
 	return a.box("Navigation", "", width, false, body, bodyH)
@@ -314,12 +344,14 @@ func (a *App) pageHints() string {
 		return a.keyHints("/", "search", "c", "category", "i", "install", "u", "uninstall", "o", "open", "enter", "details")
 	case PageMap:
 		return a.keyHints("←↑↓→", "pan", "+/-", "zoom", "a", "fit", "n/p", "point", "g", "relays", "L", "labels", "enter", "details")
+	case PageNAS:
+		return a.keyHints("↑↓", "select", "enter", "open", "u", "upload", "n", "folder", "d", "delete", "q", "quota", "p", "device")
 	case PagePlugins:
 		return a.keyHints("↑↓", "select", "space", "enable", "o", "run now", "n", "sample", "R", "reload", "enter", "details")
 	case PageSettings:
 		return a.keyHints("↑↓", "move", "←→", "change", "enter/space", "toggle", "t", "theme", "esc", "back")
 	case PageAbout:
-		return a.keyHints("o", "website", "d", "docs", "?", "help", ":", "commands", "t", "theme")
+		return a.keyHints("o", "website", "d", "docs", "l", "terms", "?", "help", ":", "commands")
 	}
 	return ""
 }
@@ -342,6 +374,8 @@ func (a *App) renderMain(width, height int) []string {
 		lines = a.viewCatalog(width, height)
 	case PageMap:
 		lines = a.viewMap(width, height)
+	case PageNAS:
+		lines = a.viewNAS(width, height)
 	case PagePlugins:
 		lines = a.viewPlugins(width, height)
 	case PageSettings:
@@ -400,6 +434,8 @@ func PageByName(name string) Page {
 		return PageCatalog
 	case "map", "world":
 		return PageMap
+	case "nas", "storage", "files":
+		return PageNAS
 	case "plugins", "plugin":
 		return PagePlugins
 	case "settings", "preferences":
@@ -419,5 +455,5 @@ func RenderDemo(cfg config.Config, page string, width, height int) string {
 
 // PageList returns the canonical page order for CLI help/tests.
 func PageList() []string {
-	return []string{"deck", "network", "docker", "catalog", "map", "plugins", "settings", "about"}
+	return []string{"deck", "network", "docker", "catalog", "map", "nas", "plugins", "settings", "about"}
 }

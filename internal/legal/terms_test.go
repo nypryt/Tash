@@ -20,7 +20,7 @@ func TestTermsMarkdownMatches(t *testing.T) {
 func TestTermsContent(t *testing.T) {
 	for _, want := range []string{
 		"Nypr Studioz", "Opencode", "Nypr", "Apache License, Version 2.0",
-		"NOT BE LIABLE OR RESPONSIBLE FOR ANY DAMAGE", "at your own risk",
+		"NOT BE LIABLE OR RESPONSIBLE FOR ANY DAMAGE", "AT YOUR OWN RISK",
 	} {
 		if !strings.Contains(Text, want) {
 			t.Errorf("Terms text is missing %q", want)

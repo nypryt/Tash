@@ -329,6 +329,8 @@ func (c *Controller) routes(cfg config.Config) http.Handler {
 		writeJSON(w, http.StatusCreated, FileResponse{Name: final, Bytes: n})
 	})
 
+	mux.HandleFunc("/v1/nas/", c.handleNAS(cfg, token))
+
 	return mux
 }
 

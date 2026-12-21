@@ -37,6 +37,7 @@ type Config struct {
 	Map             Map                       `json:"map"`
 	Network         Network                   `json:"network"`
 	Tashnet         Tashnet                   `json:"tashnet"`
+	NAS             NAS                       `json:"nas"`
 	Plugins         Plugins                   `json:"plugins"`
 	Locations       map[string]geo.Location   `json:"locations,omitempty"`
 	DisabledPlugins []string                  `json:"disabled_plugins,omitempty"`
@@ -85,6 +86,20 @@ type Tashnet struct {
 	Inbox        string `json:"inbox,omitempty"`
 }
 
+// NAS configures the Tashnet shared storage space. QuotaBytes is the total
+// allocation across all files stored in the NAS folder.
+type NAS struct {
+	Enabled    bool   `json:"enabled"`
+	QuotaBytes int64  `json:"quota_bytes"`
+	Directory  string `json:"directory,omitempty"`
+}
+
+const (
+	DefaultNASQuotaBytes int64 = 10 << 30  // 10 GiB
+	MinNASQuotaBytes     int64 = 1 << 20   // 1 MiB
+	MaxNASQuotaBytes     int64 = 10 << 40  // 10 TiB
+)
+
 type Plugins struct {
 	Directory      string `json:"directory,omitempty"`
 	TimeoutSeconds int    `json:"timeout_seconds"`
@@ -128,6 +143,7 @@ func Default() Config {
 			AgentID:      randomID(8),
 			Name:         host,
 		},
+		NAS:     NAS{Enabled: true, QuotaBytes: DefaultNASQuotaBytes},
 		Plugins: Plugins{TimeoutSeconds: 15, AutoRun: true},
 	}
 }
@@ -211,6 +227,16 @@ func (c *Config) Validate() {
 		c.Tashnet.Name = host
 	}
 	c.Tashnet.Key = strings.TrimSpace(c.Tashnet.Key)
+	if c.NAS.QuotaBytes <= 0 {
+		c.NAS.QuotaBytes = DefaultNASQuotaBytes
+	}
+	if c.NAS.QuotaBytes < MinNASQuotaBytes {
+		c.NAS.QuotaBytes = MinNASQuotaBytes
+	}
+	if c.NAS.QuotaBytes > MaxNASQuotaBytes {
+		c.NAS.QuotaBytes = MaxNASQuotaBytes
+	}
+	c.NAS.Directory = strings.TrimSpace(c.NAS.Directory)
 	// Normalize manual location keys so lookups are case-insensitive and
 	// trailing dots are ignored even when config.json was edited by hand.
 	locations := make(map[string]geo.Location, len(c.Locations))
@@ -402,6 +428,18 @@ func (c Config) DataDir() string {
 	dir, err := platform.DataDir()
 	if err != nil {
 		return filepath.Join(platform.HomeDir(), ".tash", "data")
+	}
+	return dir
+}
+
+// NASDir returns the folder that backs the local Tashnet NAS.
+func (c Config) NASDir() string {
+	if strings.TrimSpace(c.NAS.Directory) != "" {
+		return c.NAS.Directory
+	}
+	dir, err := platform.NASDir()
+	if err != nil {
+		return filepath.Join(platform.HomeDir(), ".tash", "nas")
 	}
 	return dir
 }

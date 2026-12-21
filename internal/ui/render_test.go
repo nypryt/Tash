@@ -37,8 +37,8 @@ func checkFrame(t *testing.T, label, out string, width, height int) []string {
 func TestRenderEveryPageAcrossSizes(t *testing.T) {
 	cfg := demoCfg()
 	pages := PageList()
-	if len(pages) != 8 {
-		t.Fatalf("expected 8 pages, got %v", pages)
+	if len(pages) != 9 {
+		t.Fatalf("expected 9 pages, got %v", pages)
 	}
 	sizes := [][2]int{
 		{20, 8}, {34, 10}, {50, 12}, {63, 15}, {64, 16}, {70, 20}, {80, 24},
@@ -238,9 +238,10 @@ func TestRenderPageContent(t *testing.T) {
 		"docker":   {"Docker", "Docker Engine", "Containers", "Stacks", "Images"},
 		"catalog":  {"Catalog", "30 of 30 apps", "Tailscale", "Jellyfin", "Pi-hole"},
 		"map":      {"Map", "Device Map", "zoom", "Map Points"},
+		"nas":      {"NAS", "Tashnet NAS", "SHARED SPACE", "Local NAS", "backups", "home-backup.tar.gz", "used of", "Quota"},
 		"plugins":  {"Plugins", "Plugin"},
 		"settings": {"Settings", "APPEARANCE", "Theme"},
-		"about":    {"About", "Copyright", "Tash Project", "All rights", "reserved.", version.Short(), version.License, "Build & Legal", "TASH"},
+		"about":    {"About", "Copyright", "Nypr Studioz", "Opencode", "Nypr", "Apache", "Terms", "All rights", "reserved.", version.Short(), version.License, "TASH"},
 	}
 	for _, page := range PageList() {
 		out := ansi.Strip(RenderDemo(cfg, page, 120, 36))
@@ -255,7 +256,7 @@ func TestRenderPageContent(t *testing.T) {
 	// layout as well as the stacked narrow layout.
 	for _, size := range [][2]int{{120, 36}, {92, 30}, {80, 24}, {64, 16}} {
 		out := ansi.Strip(RenderDemo(cfg, "about", size[0], size[1]))
-		if !strings.Contains(out, "Tash Project") && !strings.Contains(out, "Copyright") {
+		if !strings.Contains(out, "Nypr Studioz") && !strings.Contains(out, "Copyright") {
 			t.Errorf("about at %dx%d lost its copyright notice", size[0], size[1])
 		}
 	}

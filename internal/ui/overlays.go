@@ -226,11 +226,11 @@ func (a *App) openHelp() {
 	blank := func() { add("") }
 
 	add(boldFG(a.palette().Primary).Render(a.txt("Tash — Help")))
-	para("Tash is a keyboard-first dashboard for your machine, Docker, Tailscale, Tashnet peers, plugins and app catalog. Every panel adapts to the terminal size; all settings persist in config.json.")
+	para("Tash is a keyboard-first dashboard for your machine, Docker, Tailscale, Tashnet peers and NAS, plugins and app catalog. Every panel adapts to the terminal size; all settings persist in config.json.")
 	blank()
 
 	section("GLOBAL KEYS")
-	key("1 … 8", "Jump to Deck, Network, Docker, Catalog, Map, Plugins, Settings, About")
+	key("1 … 9", "Jump to Deck, Network, Docker, Catalog, Map, NAS, Plugins, Settings, About")
 	key("Tab / Shift+Tab", "Cycle through visible pages")
 	key("r", "Refresh every collector right now")
 	key("t", "Cycle color themes (aurora, nord, gruvbox, dracula, solarized, mono)")
@@ -289,6 +289,19 @@ func (a *App) openHelp() {
 	key("Enter", "Details for the selected point")
 	blank()
 
+	section("NAS — SHARED STORAGE")
+	para("Tab 6 is Tashnet's shared storage space. Every device with your network key can browse, upload, download and manage files in each other's NAS folder over the encrypted tailnet. Space is allocation-limited and starts at 10 GiB.")
+	key("↑ / ↓ or j / k", "Move through files and folders")
+	key("Enter", "Open a folder, or download the selected file")
+	key("Backspace / ←", "Go up one folder")
+	key("u / n", "Upload a local file / create a folder")
+	key("o", "Open the selected file or folder locally")
+	key("d", "Delete the selected file or folder (asks first)")
+	key("p", "Cycle between the local NAS and peer devices")
+	key("e", "Enable or disable sharing this device's NAS")
+	key("q", "Change the NAS space allocation")
+	blank()
+
 	section("PLUGINS")
 	para("Any executable or script in a folder under the plugins directory with a plugin.json manifest becomes a widget. Scripts receive JSON on stdin and return widget JSON on stdout.")
 	key("Space / e", "Enable or disable the selected plugin")
@@ -307,13 +320,14 @@ func (a *App) openHelp() {
 	section("FILES & CUSTOMIZATION")
 	para("Config: " + a.configPathForHelp())
 	para("Data / Compose stacks: " + a.cfg.DataDir() + "  ·  " + a.cfg.StacksDir())
-	para("Plugins: " + a.cfg.PluginDir() + "  ·  Inbox: " + a.cfg.InboxDir())
+	para("Plugins: " + a.cfg.PluginDir() + "  ·  Inbox: " + a.cfg.InboxDir() + "  ·  NAS: " + a.cfg.NASDir())
 	para("Themes: " + strings.Join(config.Themes, ", ") + ". Toggle Unicode or borders for older terminals. Config is JSON and can be edited by hand.")
 	blank()
 
 	section("ABOUT TASH")
 	para(version.Full())
-	para(version.Copyright + " Licensed under the " + version.License + " License.")
+	para("Owned and operated by " + version.Company + ". Creators: " + version.CreatorsLine() + ".")
+	para(version.Copyright + " Licensed under the " + version.LicenseName + " (" + version.License + "). Use is subject to the Tash Terms & Conditions v" + version.TermsVer + ".")
 	add(fg(a.palette().Muted).Render(a.sym("Tip: ", "Tip: ") + "Press esc to close this help. Use : for the command palette."))
 	a.openDetail("Help", lines)
 }

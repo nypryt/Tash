@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"tash.dev/tash/internal/config"
+	"tash.dev/tash/internal/legal"
 	"tash.dev/tash/internal/ui"
 	"tash.dev/tash/internal/version"
 )
@@ -25,8 +26,10 @@ Usage:
   tash doctor [flags]              Check config, tools and platform readiness
   tash catalog <command> ...       Browse, install and uninstall catalog apps
   tash net <command> ...           Tashnet peers, messages, files and agent
+  tash nas <command> ...           Browse and manage the Tashnet NAS (tab 6)
   tash plugins <command> ...       List, run and scaffold plugins
   tash config <command> ...        Show, validate, back up or locate config
+  tash terms [flags]               Read and accept the Terms & Conditions
   tash version [flags]             Print version information
 
 Dashboard flags:
@@ -68,13 +71,29 @@ func run(args []string) int {
 	case "doctor":
 		return cmdDoctor(args[1:])
 	case "net", "tashnet":
+		if code, ok := requireTermsAcceptance(args[1:]); !ok {
+			return code
+		}
 		return cmdNet(args[1:])
+	case "nas", "storage":
+		if code, ok := requireTermsAcceptance(args[1:]); !ok {
+			return code
+		}
+		return cmdNAS(args[1:])
 	case "catalog", "apps":
+		if code, ok := requireTermsAcceptance(args[1:]); !ok {
+			return code
+		}
 		return cmdCatalog(args[1:])
 	case "plugins", "plugin":
+		if code, ok := requireTermsAcceptance(args[1:]); !ok {
+			return code
+		}
 		return cmdPlugins(args[1:])
 	case "config":
 		return cmdConfig(args[1:])
+	case "terms", "terms-conditions", "legal":
+		return cmdTerms(args[1:])
 	}
 	if strings.HasPrefix(cmd, "-") {
 		return runTUI(args)
@@ -97,21 +116,27 @@ func runVersion(args []string) int {
 	}
 	if *asJSON {
 		out := map[string]any{
-			"app":       version.AppName,
-			"version":   version.Version,
-			"codename":  version.Codename,
-			"tagline":   version.Tagline,
-			"commit":    version.Commit,
-			"built":     version.Date,
-			"go":        runtime.Version(),
-			"os":        runtime.GOOS,
-			"arch":      runtime.GOARCH,
-			"protocol":  version.Protocol,
-			"tashnet":   version.TashnetTag,
-			"license":   version.License,
-			"copyright": version.Copyright,
-			"repo":      version.RepoURL,
-			"docs":      version.DocsURL,
+			"app":            version.AppName,
+			"version":        version.Version,
+			"codename":       version.Codename,
+			"tagline":        version.Tagline,
+			"commit":         version.Commit,
+			"built":          version.Date,
+			"go":             runtime.Version(),
+			"os":             runtime.GOOS,
+			"arch":           runtime.GOARCH,
+			"protocol":       version.Protocol,
+			"tashnet":        version.TashnetTag,
+			"company":        version.Company,
+			"owner":          version.Company,
+			"creators":       version.Creators(),
+			"license":        version.License,
+			"license_name":   version.LicenseName,
+			"terms_version":  version.TermsVer,
+			"terms":          legal.Version,
+			"copyright":      version.Copyright,
+			"repo":           version.RepoURL,
+			"docs":           version.DocsURL,
 		}
 		return printJSON(out)
 	}
@@ -122,10 +147,13 @@ func runVersion(args []string) int {
 	fmt.Println(version.Full())
 	fmt.Println(version.Tagline)
 	fmt.Println()
+	fmt.Printf("Owner:     %s\n", version.Company)
+	fmt.Printf("Creators:  %s\n", version.CreatorsLine())
 	fmt.Printf("Commit:    %s\n", version.Commit)
 	fmt.Printf("Built:     %s\n", version.Date)
 	fmt.Printf("Protocol:  Tashnet protocol v%d\n", version.Protocol)
-	fmt.Printf("License:   %s\n", version.License)
+	fmt.Printf("License:   %s (%s)\n", version.LicenseName, version.License)
+	fmt.Printf("Terms:     v%s (run \"tash terms\" to read them)\n", version.TermsVer)
 	fmt.Printf("Repo:      %s\n", version.RepoURL)
 	fmt.Printf("Docs:      %s\n", version.DocsURL)
 	fmt.Println(version.Copyright)
@@ -166,6 +194,19 @@ func runTUI(args []string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "tash:", err)
 		return 1
+	}
+	// The Terms & Conditions must be accepted before the dashboard is used.
+	if !cfg.HasAcceptedTerms(legal.Version) {
+		accepted, terr := ui.RunTerms(cfg, path)
+		if terr != nil {
+			fmt.Fprintln(os.Stderr, "tash:", terr)
+			return 1
+		}
+		if !accepted {
+			fmt.Fprintln(os.Stderr, "tash: the Tash Terms & Conditions must be accepted before using Tash.")
+			fmt.Fprintln(os.Stderr, "Run `tash terms` to read them, then `tash terms --accept` or launch `tash` again to accept.")
+			return 1
+		}
 	}
 	if err := applyOverrides(&cfg, *theme, *ascii, *compact, *noBorders); err != nil {
 		fmt.Fprintln(os.Stderr, "tash:", err)
