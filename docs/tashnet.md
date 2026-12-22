@@ -92,7 +92,7 @@ Errors are JSON: `{"error":"unauthorized"}` with an appropriate status. Wrong me
 {
   "protocol": 1,
   "app": "tash",
-  "version": "0.1.0",
+  "version": "1.2.1",
   "agent_id": "a1b2c3d4e5f60718",
   "network_id": "tn-1a2b3c4d5e6f",
   "name": "atlas",

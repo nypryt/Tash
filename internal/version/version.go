@@ -8,9 +8,9 @@ import (
 
 // These values are injected at build time with -ldflags -X.
 var (
-	Version = "1.1.0"
+	Version = "1.2.1"
 	Commit  = "pre-release"
-	Date    = "12-21-26"
+	Date    = "12-22-26"
 )
 
 const (
@@ -21,18 +21,13 @@ const (
 	CreatorOne  = "Opencode"
 	CreatorTwo  = "Nypr"
 	Copyright   = "Copyright © 2026 Nypr Studioz. All rights reserved."
-<<<<<<< HEAD
 	License     = "Apache-2.0"
 	LicenseName = "Apache License 2.0"
-=======
-	License     = "PolyFoam Noncommerical License"
-	LicenseName = "PolyFoam Noncommercial License 1.0"
->>>>>>> c6b5e7a (Fix catalog scrolling and add NAS feature)
 	RepoURL     = "https://github.com/nypryt/Tash"
 	DocsURL     = "https://github.com/nypryt/Tash#readme"
 	IssuesURL   = "https://github.com/nypryt/Tash/issues"
 	Protocol    = 1
-	SchemaVer   = 1
+	SchemaVer   = 2
 	TermsVer    = "1.0"
 	TashnetTag  = "Tashnet"
 )

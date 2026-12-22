@@ -272,6 +272,8 @@ func (a *App) nasSwitchTarget(next int) tea.Cmd {
 func (a *App) updateNAS(msg tea.KeyMsg) tea.Cmd {
 	key := msg.String()
 	entries := a.nasEntries()
+	quotaKey, uploadKey, newDirKey := a.cfg.Key("nas_quota"), a.cfg.Key("nas_upload"), a.cfg.Key("nas_newdir")
+	deleteKey, openKey, deviceKey, toggleKey := a.cfg.Key("nas_delete"), a.cfg.Key("nas_open"), a.cfg.Key("nas_device"), a.cfg.Key("nas_toggle")
 	switch key {
 	case "up", "k":
 		if len(entries) > 0 {
@@ -306,35 +308,24 @@ func (a *App) updateNAS(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		return a.nasEnterDir(nasParent(a.nasDir))
-	case "u":
+	}
+	switch key {
+	case uploadKey:
 		if err := a.nasWritable(); err != nil {
 			return a.setToast(err.Error())
 		}
 		a.openPrompt("Upload to "+a.nasTargetLabel()+" — "+a.nasDir,
 			"Local path of the file to upload. It is stored as a new file in the current folder.", "", "nas_upload")
 		return nil
-	case "n":
+	case newDirKey:
 		if err := a.nasWritable(); err != nil {
 			return a.setToast(err.Error())
 		}
 		a.openPrompt("New folder in "+a.nasTargetLabel()+" — "+a.nasDir, "Folder name", "", "nas_mkdir")
 		return nil
-	case "d", "delete":
-		e, ok := a.nasSelected()
-		if !ok {
-			return nil
-		}
-		if a.demo {
-			return a.setToast("Demo mode — NAS changes are simulated")
-		}
-		body := "Remove " + e.Path + " from " + a.nasTargetLabel() + "?"
-		if e.Dir {
-			body = "Remove the folder " + e.Path + " and everything inside it from " + a.nasTargetLabel() + "?"
-		}
-		action := fmt.Sprintf("nas_delete|%d|%t|%s", a.nasTarget, e.Dir, e.Path)
-		a.openConfirm("Delete "+e.Name+"?", body+" This cannot be undone.", action)
-		return nil
-	case "o":
+	case deleteKey:
+		return a.nasDeleteSelected()
+	case openKey:
 		e, ok := a.nasSelected()
 		if !ok {
 			return nil
@@ -350,14 +341,14 @@ func (a *App) updateNAS(msg tea.KeyMsg) tea.Cmd {
 			return a.setToast("Could not open: " + err.Error())
 		}
 		return a.openTarget(p)
-	case "p":
+	case deviceKey:
 		peers := a.nasPeers()
 		next := a.nasTarget + 1
 		if next > len(peers) {
 			next = 0
 		}
 		return a.nasSwitchTarget(next)
-	case "q":
+	case quotaKey:
 		if a.demo {
 			return a.setToast("Demo mode — NAS changes are simulated")
 		}
@@ -365,7 +356,7 @@ func (a *App) updateNAS(msg tea.KeyMsg) tea.Cmd {
 			"Total space shared over Tashnet. Examples: 10G, 512M, 2T. Bare numbers are GiB (min 1M, max 10T).",
 			formatNASQuota(a.cfg.NAS.QuotaBytes), "nas_quota")
 		return nil
-	case "e", " ":
+	case toggleKey, " ":
 		if a.demo {
 			return a.setToast("Demo mode — NAS changes are simulated")
 		}
@@ -380,6 +371,23 @@ func (a *App) updateNAS(msg tea.KeyMsg) tea.Cmd {
 		reload := a.ensureNASLoaded()
 		return tea.Batch(cmd, restart, text, reload)
 	}
+	return nil
+}
+
+func (a *App) nasDeleteSelected() tea.Cmd {
+	e, ok := a.nasSelected()
+	if !ok {
+		return nil
+	}
+	if a.demo {
+		return a.setToast("Demo mode — NAS changes are simulated")
+	}
+	body := "Remove " + e.Path + " from " + a.nasTargetLabel() + "?"
+	if e.Dir {
+		body = "Remove the folder " + e.Path + " and everything inside it from " + a.nasTargetLabel() + "?"
+	}
+	action := fmt.Sprintf("nas_delete|%d|%t|%s", a.nasTarget, e.Dir, e.Path)
+	a.openConfirm("Delete "+e.Name+"?", body+" This cannot be undone.", action)
 	return nil
 }
 
@@ -401,7 +409,7 @@ func formatNASQuota(n int64) string {
 
 func (a *App) nasWritable() error {
 	if !a.cfg.NAS.Enabled {
-		return errors.New("NAS is disabled — press e to enable it")
+		return errors.New("NAS is disabled — press " + config.KeyLabel(a.cfg.Key("nas_toggle")) + " to enable it")
 	}
 	if _, isPeer := a.nasTargetPeer(); isPeer {
 		if err := tashnet.ValidateKey(a.cfg.Tashnet.Key); err != nil {
@@ -668,25 +676,24 @@ func (a *App) nasBrowserPanel(w, totalH int) []string {
 		body = append(body, fg(p.Faint).Render(a.trunc(head, inner)))
 	}
 
-	// Status / hint line is always the last row of the panel.
-	hint := a.nasPanelHint(inner)
-	listRows := bodyH - len(body) - 1
+	// The browser fills the panel; key hints live in the footer.
+	listRows := bodyH - len(body)
 	if listRows < 1 {
 		listRows = 1
 		// Drop the column header to make room at tiny heights.
 		if len(body) > 1 {
 			body = body[:1]
-			listRows = bodyH - 2
+			listRows = bodyH - len(body)
 		}
 	}
 
 	switch {
 	case !a.cfg.NAS.Enabled && !a.demo:
 		body = append(body, a.styleWarn("NAS is disabled on this Mac."))
-		body = append(body, fg(p.Muted).Render(a.trunc(a.txt("Press e to enable sharing again — files stay on disk."), inner)))
+		body = append(body, fg(p.Muted).Render(a.trunc(a.txt("Press "+config.KeyLabel(a.cfg.Key("nas_toggle"))+" to enable sharing again — files stay on disk."), inner)))
 	case a.nasErr != "":
 		for _, l := range wrapText(a.txt(a.nasErr), inner) {
-			body = append(body, a.styleBad(" " + l))
+			body = append(body, a.styleBad(" "+l))
 		}
 		if a.nasList == nil && len(body) < bodyH-1 {
 			body = append(body, fg(p.Muted).Render(a.trunc(a.txt("Press backspace to go up or p to switch device."), inner)))
@@ -706,35 +713,8 @@ func (a *App) nasBrowserPanel(w, totalH int) []string {
 			body = append(body, a.nasRow(entries[i], inner, i == a.nasCursor))
 		}
 	}
-	body = fitLines(body, bodyH-1)
-	body = append(body, hint)
-	return a.box(a.nasTargetLabel(), meta, w, true, fitLines(body, bodyH), bodyH)
-}
-
-func (a *App) nasPanelHint(inner int) string {
-	p := a.palette()
-	var text string
-	if !a.cfg.NAS.Enabled && !a.demo {
-		text = "e enable NAS · p switch device · r refresh"
-	} else if a.nasErr != "" || len(a.nasEntries()) == 0 {
-		text = "u upload · n new folder · p switch device · backspace up"
-	} else {
-		e, _ := a.nasSelected()
-		if _, isPeer := a.nasTargetPeer(); isPeer {
-			if e.Dir {
-				text = "enter open folder · n new folder · backspace up · p device"
-			} else {
-				text = "enter download · d delete · backspace up · p device"
-			}
-		} else {
-			if e.Dir {
-				text = "enter open · o open local · n new folder · d delete · backspace up"
-			} else {
-				text = "enter download · o open · d delete · u upload · n folder"
-			}
-		}
-	}
-	return fg(p.Faint).Render(a.trunc(a.txt(" "+text), inner))
+	body = fitLines(body, bodyH)
+	return a.box(a.nasTargetLabel(), meta, w, true, body, bodyH)
 }
 
 func (a *App) nasStatusPanel(w, totalH int) []string {
@@ -796,12 +776,14 @@ func (a *App) nasStatusPanel(w, totalH int) []string {
 		vW := maxInt(4, inner-10)
 		add(" " + boldFG(p.Secondary).Render(kPlain) + fg(p.Text).Render(a.trunc(a.txt(v), vW)))
 	}
-	state := "off  (press e to toggle)"
+	toggleKey := config.KeyLabel(a.cfg.Key("nas_toggle"))
+	quotaKey := config.KeyLabel(a.cfg.Key("nas_quota"))
+	state := "off  (press " + toggleKey + " to toggle)"
 	if info.Enabled {
-		state = "on  (press e to toggle)"
+		state = "on  (press " + toggleKey + " to toggle)"
 	}
 	kv("Sharing", state)
-	kv("Quota", formatNASQuota(a.cfg.NAS.QuotaBytes)+"  (press q to change)")
+	kv("Quota", formatNASQuota(a.cfg.NAS.QuotaBytes)+"  (press "+quotaKey+" to change)")
 	agentText := "not running"
 	if tn.AgentRunning {
 		agentText = "running on " + tn.AgentAddr
@@ -835,28 +817,8 @@ func (a *App) nasStatusPanel(w, totalH int) []string {
 	if len(peers) == 0 {
 		wrapAdd("No peers found yet. Use the same network key on your other devices and start the agent there.", p.Muted)
 	} else {
-		wrapAdd("p cycles the browser between this device and its peers.", p.Faint)
+		wrapAdd(config.KeyLabel(a.cfg.Key("nas_device"))+" cycles the browser between this device and its peers.", p.Faint)
 	}
-	add("")
-
-	// Keys.
-	add(a.sectionRule("KEYS", -1, inner))
-	keyRow := func(k, desc string) {
-		kw := 8
-		if inner < 32 {
-			kw = 6
-		}
-		add(" " + boldFG(p.Secondary).Render(padRight(k, kw)) + fg(p.Text).Render(a.trunc(a.txt(desc), maxInt(4, inner-kw-1))))
-	}
-	keyRow("↑ ↓", "select")
-	keyRow("enter", "open folder / download")
-	keyRow("u / n", "upload file / new folder")
-	keyRow("o", "open local folder / file")
-	keyRow("d", "delete (asks first)")
-	keyRow("e", "enable or disable NAS")
-	keyRow("q", "change space allocation")
-	keyRow("p", "browse local / peer NAS")
-	keyRow("←", "go up one folder")
 
 	return a.box("Tashnet NAS", meta, w, true, fitLines(body, bodyH), bodyH)
 }

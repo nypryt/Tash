@@ -162,8 +162,8 @@ Open with `4` or from the Deck (`c`).
 | --- | --- |
 | `/` | Search by name, tagline, tag, description or ID. Leave empty to clear. |
 | `Esc` | Clear an active search. |
-| `c` / `]` | Next category. |
-| `C` / `[` | Previous category. |
+| `c` / `]` / `→` / `l` | Next category. |
+| `C` / `[` / `←` / `h` | Previous category. |
 | `↑` / `↓` or `j` / `k` | Select an app. |
 | `Home` / `G`, `PgUp` / `PgDn` | Jump or page through the list. |
 | `Enter` | Details: description, state, ports, notes, Compose preview or install plan. |

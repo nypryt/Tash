@@ -117,6 +117,10 @@ func mapPointSig(pts []mapPoint) string {
 	return sb.String()
 }
 
+// mapFontAspect is the assumed terminal cell height/width ratio the map
+// layout and projection are calibrated for.
+const mapFontAspect = geo.DefaultFontAspect
+
 func (a *App) mapFitView(pts []mapPoint, w, h int) geo.View {
 	var markers []geo.Marker
 	for _, p := range pts {
@@ -125,7 +129,7 @@ func (a *App) mapFitView(pts []mapPoint, w, h int) geo.View {
 		}
 		markers = append(markers, geo.Marker{Lat: p.lat, Lon: p.lon})
 	}
-	v := geo.Fit(markers, w, h)
+	v := geo.FitAspect(markers, w, h, mapFontAspect)
 	maxZ := 9.0
 	switch len(markers) {
 	case 0:
@@ -198,7 +202,8 @@ func (a *App) updateMap(msg tea.KeyMsg) tea.Cmd {
 	if a.mapView.Zoom < 1 {
 		a.mapView.Zoom = 1
 	}
-	spanLon, spanLat := a.mapView.LonSpan(), a.mapView.LatSpan()
+	cellW, cellH := a.mapCellDims(a.contentWidth(), a.contentHeight())
+	spanLon, spanLat := a.mapView.Spans(maxInt(4, cellW), maxInt(3, cellH), mapFontAspect)
 	pan := func(dLat, dLon float64) tea.Cmd {
 		a.mapView.CenterLat = geo.ClampLat(a.mapView.CenterLat + dLat)
 		a.mapView.CenterLon = geo.NormalizeLon(a.mapView.CenterLon + dLon)
@@ -279,7 +284,7 @@ func (a *App) updateMap(msg tea.KeyMsg) tea.Cmd {
 		a.mapCursor = cur
 		w, h := a.mapCellDims(a.contentWidth(), a.contentHeight())
 		w, h = maxInt(4, w), maxInt(3, h)
-		if _, _, ok := geo.Project(a.mapView, w, h, pts[cur].lat, pts[cur].lon); !ok {
+		if _, _, ok := geo.ProjectAspect(a.mapView, w, h, mapFontAspect, pts[cur].lat, pts[cur].lon); !ok {
 			a.mapView.CenterLat = geo.ClampLat(pts[cur].lat)
 			a.mapView.CenterLon = geo.NormalizeLon(pts[cur].lon)
 			a.mapManual = true
@@ -439,7 +444,7 @@ func (a *App) mapMarkers(pts []mapPoint, w, h int) []geo.Marker {
 		positions := make([]pos, len(all))
 		occupied := map[[2]int]bool{}
 		for i := range all {
-			x, y, ok := geo.Project(a.mapView, w, h, all[i].m.Lat, all[i].m.Lon)
+			x, y, ok := geo.ProjectAspect(a.mapView, w, h, mapFontAspect, all[i].m.Lat, all[i].m.Lon)
 			positions[i] = pos{x: x, y: y, ok: ok}
 			if ok {
 				occupied[[2]int{x, y}] = true
@@ -630,7 +635,7 @@ func (a *App) mapPanel(w, totalH int) []string {
 		LandRune:   firstRune(a.sym("█", "#"), '#'),
 		OceanRune:  ' ',
 		GridRune:   firstRune(a.sym("·", "."), '.'),
-		FontAspect: 2.0,
+		FontAspect: mapFontAspect,
 	})
 	body := a.renderMapGrid(grid)
 	return a.box("Device Map", a.mapMeta(pts), w, true, fitLines(body, bodyH), bodyH)

@@ -26,7 +26,7 @@ Usage:
   tash doctor [flags]              Check config, tools and platform readiness
   tash catalog <command> ...       Browse, install and uninstall catalog apps
   tash net <command> ...           Tashnet peers, messages, files and agent
-  tash nas <command> ...           Browse and manage the Tashnet NAS (tab 6)
+  tash nas <command> ...           Browse and manage the Tashnet NAS
   tash plugins <command> ...       List, run and scaffold plugins
   tash config <command> ...        Show, validate, back up or locate config
   tash terms [flags]               Read and accept the Terms & Conditions
@@ -116,27 +116,27 @@ func runVersion(args []string) int {
 	}
 	if *asJSON {
 		out := map[string]any{
-			"app":            version.AppName,
-			"version":        version.Version,
-			"codename":       version.Codename,
-			"tagline":        version.Tagline,
-			"commit":         version.Commit,
-			"built":          version.Date,
-			"go":             runtime.Version(),
-			"os":             runtime.GOOS,
-			"arch":           runtime.GOARCH,
-			"protocol":       version.Protocol,
-			"tashnet":        version.TashnetTag,
-			"company":        version.Company,
-			"owner":          version.Company,
-			"creators":       version.Creators(),
-			"license":        version.License,
-			"license_name":   version.LicenseName,
-			"terms_version":  version.TermsVer,
-			"terms":          legal.Version,
-			"copyright":      version.Copyright,
-			"repo":           version.RepoURL,
-			"docs":           version.DocsURL,
+			"app":           version.AppName,
+			"version":       version.Version,
+			"codename":      version.Codename,
+			"tagline":       version.Tagline,
+			"commit":        version.Commit,
+			"built":         version.Date,
+			"go":            runtime.Version(),
+			"os":            runtime.GOOS,
+			"arch":          runtime.GOARCH,
+			"protocol":      version.Protocol,
+			"tashnet":       version.TashnetTag,
+			"company":       version.Company,
+			"owner":         version.Company,
+			"creators":      version.Creators(),
+			"license":       version.License,
+			"license_name":  version.LicenseName,
+			"terms_version": version.TermsVer,
+			"terms":         legal.Version,
+			"copyright":     version.Copyright,
+			"repo":          version.RepoURL,
+			"docs":          version.DocsURL,
 		}
 		return printJSON(out)
 	}

@@ -101,7 +101,7 @@ func (a *App) aboutLeftLines(inner int) []string {
 
 	intro := "Tash is an all-in-one terminal dashboard for the machines and services behind your network. " +
 		"Docker, Tailscale, Tashnet, shared NAS storage, a curated app catalog, custom plugins and a zoomable world map live together " +
-		"in one fast, keyboard-driven window on Windows, macOS and Linux."
+		"in one fast, keyboard-driven window on Windows, macOS, Linux and FreeBSD."
 	for _, l := range wrapText(intro, wrapW) {
 		body = append(body, "  "+fg(p.Muted).Render(l))
 	}
@@ -113,7 +113,7 @@ func (a *App) aboutLeftLines(inner int) []string {
 		{"Docker", "containers, stacks and images with start, stop, restart, live logs and removal."},
 		{"Tailscale", "tailnet devices, online state, DERP relays, latency pings and shared locations."},
 		{"Catalog", "30 embedded self-hosted apps with curated Compose templates and native install plans for every OS — works offline."},
-		{"NAS", "shared storage on tab 6: browse, upload, download and manage files on any Tashnet peer, with a configurable space allocation."},
+		{"NAS", "shared storage: browse, upload, download and manage files on any Tashnet peer, with a configurable space allocation."},
 		{"Plugins", "drop-in scripts that return widgets as JSON; create the bundled sample to start your own."},
 		{"Device Map", "an offline, zoomable world map with embedded land polygons that plots tailnet devices and DERP relays with no external tiles."},
 		{"Settings", "themes, compact layout, ASCII fallback, module visibility, map tuning and per-card Deck control."},

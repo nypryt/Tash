@@ -231,7 +231,10 @@ func (a *App) navItems() []NavItem {
 		if !a.cfg.UseUnicode {
 			icon = pageIcons[p][1]
 		}
-		out = append(out, NavItem{Page: p, Label: pageTitles[p], Icon: icon, Num: int(p) + 1})
+		// Numbers are contiguous across the pages that are actually visible,
+		// so disabling a module renumbers the navigation (and digit keys) to
+		// match what is on screen.
+		out = append(out, NavItem{Page: p, Label: pageTitles[p], Icon: icon, Num: len(out) + 1})
 	}
 	add(PageDeck)
 	if a.cfg.Modules.Tailscale || a.cfg.Modules.Tashnet {
@@ -246,7 +249,7 @@ func (a *App) navItems() []NavItem {
 	if a.cfg.Modules.Map && a.cfg.Modules.Tailscale {
 		add(PageMap)
 	}
-	if a.cfg.Modules.Tashnet {
+	if a.cfg.Modules.NAS {
 		add(PageNAS)
 	}
 	if a.cfg.Modules.Plugins {
@@ -255,6 +258,16 @@ func (a *App) navItems() []NavItem {
 	add(PageSettings)
 	add(PageAbout)
 	return out
+}
+
+// navByNum returns the visible page numbered n, or false.
+func (a *App) navByNum(n int) (Page, bool) {
+	for _, it := range a.navItems() {
+		if it.Num == n {
+			return it.Page, true
+		}
+	}
+	return PageDeck, false
 }
 
 func (a *App) navHas(p Page) bool {
@@ -447,7 +460,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.demo {
 			a.snap = demo.Snapshot(t)
 			a.hist.Push(a.snap)
-			return a, nil
+			return a, a.tickCmd()
 		}
 		var cmds []tea.Cmd
 		if !a.collecting && time.Since(a.lastCollect) >= time.Duration(a.cfg.RefreshSeconds)*time.Second {
@@ -617,6 +630,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		a.nasInfo = msg.info
 		a.nasErr = ""
+		// Remember which target this listing belongs to. Without this the
+		// live NAS browser treated every response as belonging to another
+		// device and showed an empty folder even when files existed.
+		a.nasPeerKey = msg.key
 		if msg.err != nil {
 			a.nasList = nil
 			a.nasErr = msg.err.Error()
@@ -713,8 +730,7 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return a.handleOverlayKey(msg)
 	}
 
-	switch key {
-	case "q":
+	if key == a.cfg.Key("quit") {
 		a.quitting = true
 		a.cancel()
 		if a.agent != nil && a.agent.Running() {
@@ -723,23 +739,34 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			cancel()
 		}
 		return a, tea.Quit
-	case "?":
+	}
+	if key == a.cfg.Key("help") {
 		a.openHelp()
 		return a, nil
-	case ":":
+	}
+	if key == a.cfg.Key("palette") {
 		a.openPalette()
 		return a, nil
-	case "r":
+	}
+	if key == a.cfg.Key("refresh") {
 		return a, a.requestRefresh(true)
-	case "t":
+	}
+	if key == a.cfg.Key("theme") {
 		return a, a.cycleTheme()
-	case "tab":
+	}
+	if key == a.cfg.Key("nav_next") {
 		return a, a.cyclePage(1)
-	case "shift+tab":
+	}
+	if key == a.cfg.Key("nav_prev") {
 		return a, a.cyclePage(-1)
-	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
-		p := Page(int(key[0] - '1'))
-		return a, a.gotoPage(p)
+	}
+	if len(key) == 1 && key[0] >= '1' && key[0] <= '9' {
+		if p, ok := a.navByNum(int(key[0] - '0')); ok {
+			return a, a.gotoPage(p)
+		}
+		return a, nil
+	}
+	switch key {
 	case "esc":
 		if a.active == PageCatalog && a.catQuery != "" {
 			a.catQuery = ""
@@ -811,12 +838,34 @@ func (a *App) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case tea.KeyEsc:
 			a.overlay = overlayNone
 		case tea.KeyEnter:
-			val := strings.TrimSpace(a.promptValue)
+			raw := a.promptValue
 			action := a.promptAction
 			a.overlay = overlayNone
+			val := strings.TrimSpace(raw)
+			if strings.HasPrefix(action, "set_key:") {
+				// Keep a literal space binding intact.
+				val = raw
+			}
 			return a, a.commitPrompt(action, val)
 		default:
-			a.promptValue, _ = editText(a.promptValue, msg)
+			if strings.HasPrefix(a.promptAction, "set_key:") {
+				switch msg.Type {
+				case tea.KeyRunes:
+					a.promptValue += string(msg.Runes)
+				case tea.KeySpace:
+					a.promptValue += " "
+				case tea.KeyBackspace, tea.KeyCtrlU, tea.KeyCtrlW:
+					a.promptValue, _ = editText(a.promptValue, msg)
+				default:
+					// A special or modified key (ctrl+k, tab, F-keys…)
+					// is captured by name instead of typed text.
+					if name := msg.String(); name != "" {
+						a.promptValue = name
+					}
+				}
+			} else {
+				a.promptValue, _ = editText(a.promptValue, msg)
+			}
 		}
 	case overlayConfirm:
 		switch key {
@@ -1067,8 +1116,57 @@ func (a *App) cycleTheme() tea.Cmd {
 	return a.setToast("Theme: " + titleCase(a.cfg.Theme))
 }
 
+// reservedBinding reports whether a key is used by fixed page navigation or
+// editing keys and therefore cannot be assigned to a rebindable action.
+func reservedBinding(k string) bool {
+	return config.ReservedKey(k)
+}
+
 func (a *App) commitPrompt(action, value string) tea.Cmd {
 	switch {
+	case action == "set_clock_timezone":
+		tz := strings.TrimSpace(value)
+		if strings.EqualFold(tz, "system") || strings.EqualFold(tz, "local") {
+			tz = ""
+		}
+		if tz != "" {
+			if _, err := time.LoadLocation(tz); err != nil {
+				return a.setToast("Unknown timezone: " + tz)
+			}
+		}
+		a.cfg.ClockTimezone = tz
+		label := tz
+		if label == "" {
+			label = "system"
+		}
+		return a.settingsChanged("Clock timezone: " + label)
+	case strings.HasPrefix(action, "set_key:"):
+		id := strings.TrimPrefix(action, "set_key:")
+		ka, ok := config.KeyActionByID(id)
+		if !ok {
+			return nil
+		}
+		k := config.NormalizeKey(value)
+		if k == "" {
+			return a.setToast("That key cannot be used")
+		}
+		if reservedBinding(k) {
+			return a.setToast("Key \"" + config.KeyLabel(k) + "\" is reserved for navigation")
+		}
+		for other, bound := range a.cfg.Keymap {
+			if other != id && bound == k {
+				label := other
+				if oka, ok := config.KeyActionByID(other); ok {
+					label = oka.Label
+				}
+				return a.setToast("Key \"" + config.KeyLabel(k) + "\" is already bound to " + label)
+			}
+		}
+		if a.cfg.Keymap == nil {
+			a.cfg.Keymap = config.DefaultKeymap()
+		}
+		a.cfg.Keymap[id] = k
+		return a.settingsChanged(ka.Label + " key set to " + config.KeyLabel(k))
 	case action == "catalog_search":
 		a.catQuery = value
 		a.catCursor = 0
@@ -1173,6 +1271,8 @@ func (a *App) runConfirm(action string) tea.Cmd {
 		return tea.Batch(cmd, restart, toast)
 	case action == "reset_settings":
 		fresh := config.Default()
+		fresh.TermsAccepted = a.cfg.TermsAccepted
+		fresh.TermsVersion = a.cfg.TermsVersion
 		fresh.Tashnet.Key = a.cfg.Tashnet.Key
 		fresh.Tashnet.AgentID = a.cfg.Tashnet.AgentID
 		fresh.Tashnet.Name = a.cfg.Tashnet.Name

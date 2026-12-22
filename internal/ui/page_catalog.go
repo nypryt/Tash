@@ -102,10 +102,10 @@ func (a *App) updateCatalog(msg tea.KeyMsg) tea.Cmd {
 	case "/":
 		a.openPrompt("Search Catalog", "Type part of an app name, tagline, tag or description. Leave empty to show every app.", a.catQuery, "catalog_search")
 		return nil
-	case "c", "]":
+	case "right", "l", "c", "]":
 		a.cycleCatalogCategory(1)
 		return nil
-	case "C", "[":
+	case "left", "h", "C", "[":
 		a.cycleCatalogCategory(-1)
 		return nil
 	}

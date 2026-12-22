@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build Tash cross-platform release binaries into ./dist.
+# Build Tash cross-platform release binaries, portable archives and checksums
+# into ./dist.
 #
 # Usage:
 #   scripts/build.sh                       # every target
@@ -12,7 +13,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 GO="${GO:-go}"
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-1.2.1}"
 if [ -z "${COMMIT:-}" ]; then
   COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
 fi
@@ -27,6 +28,7 @@ ALL_TARGETS=(
   linux-armv7
   darwin-amd64
   darwin-arm64
+  freebsd-amd64
 )
 
 if [ "$#" -eq 0 ]; then
@@ -50,7 +52,7 @@ fi
 # Validate every target before building anything.
 for target in "${targets[@]}"; do
   case "$target" in
-    windows-amd64|windows-arm64|windows-386|linux-amd64|linux-arm64|linux-armv7|darwin-amd64|darwin-arm64) ;;
+    windows-amd64|windows-arm64|windows-386|linux-amd64|linux-arm64|linux-armv7|darwin-amd64|darwin-arm64|freebsd-amd64) ;;
     *)
       echo "build.sh: unknown target '$target'" >&2
       echo "valid targets: ${ALL_TARGETS[*]}" >&2
@@ -62,6 +64,7 @@ done
 mkdir -p dist
 
 LDFLAGS="-s -w -X tash.dev/tash/internal/version.Version=${VERSION} -X tash.dev/tash/internal/version.Commit=${COMMIT} -X tash.dev/tash/internal/version.Date=${DATE}"
+generated=()
 
 for target in "${targets[@]}"; do
   goos=""
@@ -79,6 +82,7 @@ for target in "${targets[@]}"; do
     linux-armv7)   goos=linux;   goarch=arm;   extra_name=armv7; extra_env=("GOARM=7") ;;
     darwin-amd64)  goos=darwin;  goarch=amd64 ;;
     darwin-arm64)  goos=darwin;  goarch=arm64 ;;
+    freebsd-amd64) goos=freebsd; goarch=amd64 ;;
   esac
 
   if [ -n "$extra_name" ]; then
@@ -95,20 +99,41 @@ for target in "${targets[@]}"; do
   echo "==> ${target} -> ${out}"
   env CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" ${extra_env[@]+"${extra_env[@]}"} \
     "$GO" build -trimpath -ldflags "$LDFLAGS" -o "$out" ./cmd/tash
+  generated+=("$out")
+
+  # Portable archive: binary, launcher, installer and documentation.
+  archive="$("$GO" run ./scripts/portable -version="$VERSION" -os="$goos" -arch="$arch" \
+    -binary="$out" -out=dist -docs=. -scripts=scripts)"
+  archive="${archive//$'\r'/}"
+  archive="${archive//\\//}"
+  if [ -z "$archive" ]; then
+    echo "build.sh: portable archive for ${target} did not report an output path" >&2
+    exit 1
+  fi
+  echo "==> portable ${target} -> ${archive}"
+  generated+=("$archive")
 done
 
-# Write checksums for every release binary currently in dist/.
+# Standalone installers alongside the release artifacts.
+for script in install.sh install.ps1 install.cmd; do
+  cp "scripts/${script}" "dist/${script}"
+  chmod 0755 "dist/${script}"
+  generated+=("dist/${script}")
+done
+
+# Write checksums for every artifact produced by this build.
 (
   cd dist
   : > SHA256SUMS
-  files="$(find . -maxdepth 1 -type f -name 'tash_*' | sed 's#^\./##' | LC_ALL=C sort)"
-  for f in $files; do
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    f="${rel#dist/}"
     if command -v sha256sum >/dev/null 2>&1; then
       sha256sum "$f" | sed 's/^\([0-9a-fA-F]\{64\}\) [ *]/\1  /' >> SHA256SUMS
     else
       shasum -a 256 "$f" | sed 's/^\([0-9a-fA-F]\{64\}\) [ *]/\1  /' >> SHA256SUMS
     fi
-  done
+  done < <(printf '%s\n' "${generated[@]}" | LC_ALL=C sort -u)
 )
 
 echo "Wrote dist/SHA256SUMS:"

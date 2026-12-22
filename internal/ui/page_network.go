@@ -536,7 +536,7 @@ func (a *App) networkTailscalePanel(w, totalH int) []string {
 		if i >= 1 {
 			break
 		}
-		body = append(body, fg(p.Warn).Render(a.trunc(a.sym("⚠ ", "! ")+h, inner)))
+		body = append(body, fg(p.Warn).Render(a.trunc(a.sym("△ ", "! ")+h, inner)))
 	}
 	body = append(body, "")
 	body = append(body, a.netTableHeader(inner))
@@ -642,7 +642,7 @@ func (a *App) networkTashnetPanel(w, totalH int) []string {
 	body = append(body, a.statusDot(agentSt)+" "+boldFG(p.Text).Render(agentText))
 	body = append(body, fg(p.Muted).Render(a.trunc(a.txt(fmt.Sprintf("Network %s · port %d · key set (k to view)", tn.NetworkID, tn.Port)), inner)))
 	if tn.Err != "" {
-		body = append(body, fg(p.Warn).Render(a.trunc(a.sym("⚠ ", "! ")+tn.Err, inner)))
+		body = append(body, fg(p.Warn).Render(a.trunc(a.sym("△ ", "! ")+tn.Err, inner)))
 	}
 	if !tn.AgentRunning {
 		body = append(body, fg(p.Muted).Render(a.trunc("Press a to start the agent so peers can reach Tash here.", inner)))

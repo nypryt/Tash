@@ -167,7 +167,20 @@ func (a *App) settingItems() []settingItem {
 	add(settingItem{kind: setToggle, id: "borders", label: "Panel borders", value: boolLabel(c.ShowBorders), status: boolStatus(c.ShowBorders),
 		desc: "Draws titled borders around panels. Turn off for a flat layout that reclaims two rows per panel."})
 	add(settingItem{kind: setToggle, id: "clock", label: "Header clock", value: boolLabel(c.ShowClock), status: boolStatus(c.ShowClock),
-		desc: "Shows the local date and time on the right side of the header."})
+		desc: "Shows the time and date on the right side of the header."})
+	add(settingItem{kind: setChoice, id: "clock_format", label: "Clock format", value: c.ClockFormat,
+		desc: "Layout of the header clock (Go time layout). Built-in presets include seconds, 12/24 hour time and a full date.",
+		hint: "← / → pick a format"})
+	tzVal := "System"
+	if c.ClockTimezone != "" {
+		tzVal = c.ClockTimezone
+	}
+	add(settingItem{kind: setText, id: "clock_timezone", label: "Clock timezone", value: tzVal,
+		desc: "IANA timezone name for the header clock, for example Europe/Stockholm, America/New_York or UTC. Leave empty (or type system) to use this computer's local time.",
+		hint: "enter timezone or blank for system"})
+	add(settingItem{kind: setChoice, id: "nav_pos", label: "Navigation bar", value: titleCase(c.Nav.Position),
+		desc: "Where the page navigation sits: left or right sidebar, or a strip along the top or bottom. Page numbers renumber to stay contiguous when modules are hidden.",
+		hint: "← / → left / right / top / bottom"})
 	add(settingItem{kind: setToggle, id: "animations", label: "Animations", value: boolLabel(c.Animations), status: boolStatus(c.Animations),
 		desc: "Animate spinners while Tash is refreshing, installing or running a plugin. Turn off for a completely still dashboard."})
 	add(settingItem{kind: setNumber, id: "refresh", label: "Background refresh", value: fmt.Sprintf("%ds", c.RefreshSeconds),
@@ -190,6 +203,8 @@ func (a *App) settingItems() []settingItem {
 		desc: "Custom widgets from scripts in your plugins folder, shown on the Deck and on the Plugins page."})
 	add(settingItem{kind: setToggle, id: "mod_map", label: "Device Map", value: boolLabel(c.Modules.Map), status: boolStatus(c.Modules.Map),
 		desc: "Offline zoomable world map with device locations and DERP relays. Also requires the Tailscale module."})
+	add(settingItem{kind: setToggle, id: "mod_nas", label: "NAS", value: boolLabel(c.Modules.NAS), status: boolStatus(c.Modules.NAS),
+		desc: "The Tashnet NAS page: shared storage space, local and peer folders, uploads, downloads and the space allocation."})
 
 	// Deck cards -------------------------------------------------------------
 	section("Deck Cards")
@@ -276,6 +291,14 @@ func (a *App) settingItems() []settingItem {
 		desc: "Re-read the plugins folder and refresh manifests and entry points. Do this after adding or editing a plugin."})
 	add(settingItem{kind: setAction, id: "plugins_open", label: "Open plugins folder", value: "Open",
 		desc: "Open the plugins folder in your system file manager."})
+
+	// Keys -------------------------------------------------------------------
+	section("Key Bindings")
+	for _, ka := range config.KeyActions {
+		add(settingItem{kind: setText, id: "key_" + ka.ID, label: ka.Label, value: config.KeyLabel(c.Key(ka.ID)),
+			desc: ka.Desc + " Press enter and type a single key, or a key name such as space, esc, tab, enter, backspace or ctrl+k.",
+			hint: "enter rebind"})
+	}
 
 	// Config & data ----------------------------------------------------------
 	section("Config & Data")
@@ -428,6 +451,9 @@ func (a *App) toggleSetting(id string) tea.Cmd {
 		if c.Modules.Map && !c.Modules.Tailscale {
 			toast += " (needs Tailscale)"
 		}
+	case "mod_nas":
+		c.Modules.NAS = !c.Modules.NAS
+		toast = "NAS module " + boolLabel(c.Modules.NAS)
 	case "map_relays":
 		c.Map.ShowRelays = !c.Map.ShowRelays
 		toast = "DERP relays " + boolLabel(c.Map.ShowRelays) + " on the map"
@@ -476,21 +502,29 @@ func (a *App) toggleSetting(id string) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
+func cycleChoice(list []string, cur string, dir int) string {
+	idx := 0
+	for i, v := range list {
+		if v == cur {
+			idx = i
+			break
+		}
+	}
+	n := len(list)
+	return list[(idx+dir+n)%n]
+}
+
 func (a *App) chooseSetting(id string, dir int) tea.Cmd {
 	switch id {
 	case "theme":
-		themes := config.Themes
-		idx := 0
-		for i, t := range themes {
-			if t == a.cfg.Theme {
-				idx = i
-				break
-			}
-		}
-		n := len(themes)
-		idx = (idx + dir + n) % n
-		a.cfg.Theme = themes[idx]
+		a.cfg.Theme = cycleChoice(config.Themes, a.cfg.Theme, dir)
 		return a.settingsChanged("Theme: " + titleCase(a.cfg.Theme))
+	case "clock_format":
+		a.cfg.ClockFormat = cycleChoice(config.ClockFormats, a.cfg.ClockFormat, dir)
+		return a.settingsChanged("Clock format: " + a.cfg.ClockFormat)
+	case "nav_pos":
+		a.cfg.Nav.Position = cycleChoice(config.NavPositions, a.cfg.Nav.Position, dir)
+		return a.settingsChanged("Navigation bar: " + titleCase(a.cfg.Nav.Position))
 	}
 	return nil
 }
@@ -564,6 +598,22 @@ func (a *App) promptForSetting(id string) tea.Cmd {
 		a.openPrompt("Plugins Folder",
 			"Folder holding one sub-folder per plugin with its plugin.json manifest. Leave empty to restore the default folder.",
 			a.cfg.Plugins.Directory, "set_plugin_dir")
+	case "clock_timezone":
+		a.openPrompt("Clock Timezone",
+			"IANA timezone name such as Europe/Stockholm, America/New_York or UTC. Leave empty (or type system) to use this computer's local time.",
+			a.cfg.ClockTimezone, "set_clock_timezone")
+	default:
+		if strings.HasPrefix(id, "key_") {
+			action := strings.TrimPrefix(id, "key_")
+			ka, ok := config.KeyActionByID(action)
+			if !ok {
+				return nil
+			}
+			cur := a.cfg.Key(action)
+			a.openPrompt("Rebind — "+ka.Label,
+				"Current key: "+config.KeyLabel(cur)+". Press a key (for example ctrl+k) or type a key name such as space, tab, shift+tab or ctrl+k, then press enter. Reserved navigation and editing keys cannot be bound.",
+				"", "set_key:"+action)
+		}
 	}
 	return nil
 }

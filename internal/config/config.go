@@ -2,6 +2,7 @@
 package config
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -16,9 +17,75 @@ import (
 	"tash.dev/tash/internal/platform"
 )
 
-const SchemaVersion = 1
+// SchemaVersion is bumped when existing config files need a migration.
+const SchemaVersion = 2
 
 var Themes = []string{"aurora", "nord", "gruvbox", "dracula", "solarized", "mono"}
+
+// NavPositions are the supported places for the navigation bar.
+var NavPositions = []string{"left", "right", "top", "bottom"}
+
+// ClockFormats are the built-in header clock layouts (Go time layout syntax).
+var ClockFormats = []string{"Mon 15:04:05", "15:04:05", "3:04:05 PM", "Mon 02 Jan 15:04", "2006-01-02 15:04:05"}
+
+// DefaultClockFormat is the header clock layout used until changed.
+const DefaultClockFormat = "Mon 15:04:05"
+
+// KeyAction describes one rebindable keyboard shortcut.
+type KeyAction struct {
+	ID    string
+	Label string
+	Desc  string
+}
+
+// KeyActions lists every shortcut that can be rebound in Settings, in display
+// order. The defaults live in DefaultKeymap.
+var KeyActions = []KeyAction{
+	{"quit", "Quit", "Quit Tash from anywhere. Ctrl+C always quits as a safety net."},
+	{"help", "Help", "Open the help overlay listing pages and shortcuts."},
+	{"palette", "Command palette", "Open the : command palette."},
+	{"refresh", "Refresh now", "Refresh every collector immediately."},
+	{"theme", "Cycle theme", "Cycle through the built-in color themes."},
+	{"nav_next", "Next page", "Cycle to the next visible page."},
+	{"nav_prev", "Previous page", "Cycle to the previous visible page."},
+	{"nas_quota", "NAS quota", "On the NAS page: change the shared space allocation."},
+	{"nas_upload", "NAS upload", "On the NAS page: upload a local file to the current folder."},
+	{"nas_newdir", "NAS new folder", "On the NAS page: create a folder in the current folder."},
+	{"nas_delete", "NAS delete", "On the NAS page: delete the selected file or folder."},
+	{"nas_open", "NAS open local", "On the NAS page: open the selected local file in its default app."},
+	{"nas_device", "NAS switch device", "On the NAS page: cycle between the local NAS and peers."},
+	{"nas_toggle", "NAS enable/disable", "On the NAS page: enable or disable sharing this device's NAS."},
+}
+
+// DefaultKeymap returns the default key for every rebindable action.
+func DefaultKeymap() map[string]string {
+	return map[string]string{
+		"quit":       "q",
+		"help":       "?",
+		"palette":    ":",
+		"refresh":    "r",
+		"theme":      "t",
+		"nav_next":   "tab",
+		"nav_prev":   "shift+tab",
+		"nas_quota":  "a",
+		"nas_upload": "u",
+		"nas_newdir": "n",
+		"nas_delete": "d",
+		"nas_open":   "o",
+		"nas_device": "p",
+		"nas_toggle": "e",
+	}
+}
+
+// KeyActionByID returns the metadata for a rebindable action.
+func KeyActionByID(id string) (KeyAction, bool) {
+	for _, ka := range KeyActions {
+		if ka.ID == id {
+			return ka, true
+		}
+	}
+	return KeyAction{}, false
+}
 
 type Config struct {
 	Version         int                       `json:"version"`
@@ -30,9 +97,13 @@ type Config struct {
 	UseUnicode      bool                      `json:"use_unicode"`
 	ShowBorders     bool                      `json:"show_borders"`
 	ShowClock       bool                      `json:"show_clock"`
+	ClockFormat     string                    `json:"clock_format,omitempty"`
+	ClockTimezone   string                    `json:"clock_timezone,omitempty"`
 	RefreshSeconds  int                       `json:"refresh_seconds"`
 	AutoHideUnused  bool                      `json:"auto_hide_unused"`
 	Modules         Modules                   `json:"modules"`
+	Nav             Nav                       `json:"nav"`
+	Keymap          map[string]string         `json:"keymap,omitempty"`
 	Deck            Deck                      `json:"deck"`
 	Map             Map                       `json:"map"`
 	Network         Network                   `json:"network"`
@@ -51,6 +122,12 @@ type Modules struct {
 	Catalog   bool `json:"catalog"`
 	Plugins   bool `json:"plugins"`
 	Map       bool `json:"map"`
+	NAS       bool `json:"nas"`
+}
+
+// Nav configures the navigation bar.
+type Nav struct {
+	Position string `json:"position"`
 }
 
 type Deck struct {
@@ -95,9 +172,9 @@ type NAS struct {
 }
 
 const (
-	DefaultNASQuotaBytes int64 = 10 << 30  // 10 GiB
-	MinNASQuotaBytes     int64 = 1 << 20   // 1 MiB
-	MaxNASQuotaBytes     int64 = 10 << 40  // 10 TiB
+	DefaultNASQuotaBytes int64 = 10 << 30 // 10 GiB
+	MinNASQuotaBytes     int64 = 1 << 20  // 1 MiB
+	MaxNASQuotaBytes     int64 = 10 << 40 // 10 TiB
 )
 
 type Plugins struct {
@@ -120,12 +197,15 @@ func Default() Config {
 		UseUnicode:     true,
 		ShowBorders:    true,
 		ShowClock:      true,
+		ClockFormat:    DefaultClockFormat,
 		RefreshSeconds: 5,
 		AutoHideUnused: true,
 		Modules: Modules{
 			Docker: true, Tailscale: true, Tashnet: true,
-			Catalog: true, Plugins: true, Map: true,
+			Catalog: true, Plugins: true, Map: true, NAS: true,
 		},
+		Nav:    Nav{Position: "left"},
+		Keymap: DefaultKeymap(),
 		Deck: Deck{
 			ShowSystem: true, ShowTailscale: true, ShowTashnet: true,
 			ShowDocker: true, ShowPlugins: true, ShowQuickActions: true,
@@ -189,6 +269,8 @@ func Load(path string) (Config, string, error) {
 		}
 		return cfg, path, err
 	}
+	// Tolerate a UTF-8 BOM added by Notepad and similar Windows editors.
+	b = bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF})
 	if err := json.Unmarshal(b, &cfg); err != nil {
 		return Default(), path, fmt.Errorf("parse %s: %w", path, err)
 	}
@@ -198,6 +280,15 @@ func Load(path string) (Config, string, error) {
 
 func (c *Config) Validate() {
 	if c.Version <= 0 {
+		c.Version = 1
+	}
+	// v1 predates the standalone NAS module toggle; keep the NAS page visible
+	// for existing installs when upgrading.
+	if c.Version < 2 {
+		c.Modules.NAS = true
+		c.Version = SchemaVersion
+	}
+	if c.Version < SchemaVersion {
 		c.Version = SchemaVersion
 	}
 	validTheme := false
@@ -214,6 +305,48 @@ func (c *Config) Validate() {
 	c.Network.ProbeTimeoutMS = clamp(c.Network.ProbeTimeoutMS, 200, 5000)
 	c.Network.DiscoveryTTLSeconds = clamp(c.Network.DiscoveryTTLSeconds, 5, 600)
 	c.Network.PingTimeoutSeconds = clamp(c.Network.PingTimeoutSeconds, 2, 60)
+	if strings.TrimSpace(c.ClockFormat) == "" {
+		c.ClockFormat = DefaultClockFormat
+	}
+	c.ClockFormat = strings.TrimSpace(c.ClockFormat)
+	c.ClockTimezone = strings.TrimSpace(c.ClockTimezone)
+	if c.ClockTimezone != "" {
+		if _, err := time.LoadLocation(c.ClockTimezone); err != nil {
+			c.ClockTimezone = ""
+		}
+	}
+	validPos := false
+	for _, p := range NavPositions {
+		if c.Nav.Position == p {
+			validPos = true
+			break
+		}
+	}
+	if !validPos {
+		c.Nav.Position = "left"
+	}
+	keys := DefaultKeymap()
+	defaults := DefaultKeymap()
+	used := make(map[string]string, len(keys))
+	for _, ka := range KeyActions {
+		v := defaults[ka.ID]
+		if raw, ok := c.Keymap[ka.ID]; ok {
+			if nv := NormalizeKey(raw); nv != "" && !ReservedKey(nv) {
+				v = nv
+			}
+		}
+		// Drop hand-edited duplicates: if the key is already taken by an
+		// earlier action, fall back to this action's default when that is
+		// still free.
+		if other, taken := used[v]; taken && other != ka.ID {
+			if def := defaults[ka.ID]; used[def] == "" {
+				v = def
+			}
+		}
+		used[v] = ka.ID
+		keys[ka.ID] = v
+	}
+	c.Keymap = keys
 	c.Tashnet.Port = clamp(c.Tashnet.Port, 1024, 65535)
 	c.Plugins.TimeoutSeconds = clamp(c.Plugins.TimeoutSeconds, 2, 120)
 	if c.Tashnet.AgentID == "" {
@@ -483,6 +616,116 @@ func randomID(n int) string {
 		return fmt.Sprintf("%x", time.Now().UnixNano())
 	}
 	return hex.EncodeToString(b)
+}
+
+// NormalizeKey maps user-entered key names (e.g. "space", "escape") to the
+// strings Bubble Tea reports in KeyMsg.String(). It returns "" for an empty
+// or reserved binding.
+func NormalizeKey(k string) string {
+	if k == " " {
+		return " "
+	}
+	s := strings.TrimSpace(k)
+	if s == "" {
+		return ""
+	}
+	switch strings.ToLower(s) {
+	case "space":
+		return " "
+	case "escape":
+		return "esc"
+	case "return":
+		return "enter"
+	case "del":
+		return "delete"
+	case "esc", "enter", "tab", "shift+tab", "backspace", "delete", "up", "down", "left", "right", "home", "end", "pgup", "pgdown":
+		return strings.ToLower(s)
+	case "ctrl+c":
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(s), "ctrl+") {
+		rest := s[len("ctrl+"):]
+		r := []rune(rest)
+		if len(r) != 1 {
+			return ""
+		}
+		c := strings.ToLower(string(r[0]))
+		if c < "a" || c > "z" {
+			return ""
+		}
+		// Ctrl+I/M/H/J share byte codes with Tab, Enter and Backspace.
+		if c == "i" || c == "m" || c == "h" || c == "j" || c == "c" {
+			return ""
+		}
+		return "ctrl+" + c
+	}
+	if len([]rune(s)) == 1 {
+		return s
+	}
+	return ""
+}
+
+// ReservedKey reports whether a key is used by fixed interface navigation or
+// editing and therefore cannot be assigned to a rebindable action. Ctrl+C is
+// always reserved as the hard quit key.
+func ReservedKey(k string) bool {
+	if k == "" || k == "ctrl+c" {
+		return true
+	}
+	switch k {
+	case "up", "down", "left", "right", "enter", "esc", "backspace", "delete",
+		"pgup", "pgdown", "home", "end", " ",
+		"0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+		"j", "k", "h", "l", "g", "G":
+		return true
+	}
+	return false
+}
+
+// KeyLabel returns a human-friendly label for a bound key value.
+func KeyLabel(k string) string {
+	if k == " " {
+		return "space"
+	}
+	return k
+}
+
+// Key returns the key bound to an action, falling back to its default.
+func (c Config) Key(action string) string {
+	if k, ok := c.Keymap[action]; ok && k != "" {
+		return k
+	}
+	if k, ok := DefaultKeymap()[action]; ok {
+		return k
+	}
+	return ""
+}
+
+// ClockLocation returns the configured timezone, or nil for the system zone.
+func (c Config) ClockLocation() *time.Location {
+	if c.ClockTimezone == "" {
+		return nil
+	}
+	loc, err := time.LoadLocation(c.ClockTimezone)
+	if err != nil {
+		return nil
+	}
+	return loc
+}
+
+// FormatClock renders t in the configured timezone and layout. An empty
+// timezone means the system's local time.
+func (c Config) FormatClock(t time.Time) string {
+	layout := c.ClockFormat
+	if layout == "" {
+		layout = DefaultClockFormat
+	}
+	if loc := c.ClockLocation(); loc != nil {
+		t = t.In(loc)
+	} else {
+		t = t.Local()
+	}
+	return t.Format(layout)
 }
 
 // FindLocation returns a configured override for a device name or DNS name.

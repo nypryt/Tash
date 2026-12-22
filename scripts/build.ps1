@@ -1,4 +1,5 @@
-# Build Tash cross-platform release binaries into .\dist.
+# Build Tash cross-platform release binaries, portable archives and checksums
+# into .\dist.
 #
 # Usage:
 #   pwsh ./scripts/build.ps1                              # every target
@@ -15,7 +16,7 @@ $ErrorActionPreference = "Stop"
 Set-Location (Split-Path -Parent $PSScriptRoot)
 
 $Go = if ($env:GO) { $env:GO } else { "go" }
-$Version = if ($env:VERSION) { $env:VERSION } else { "0.1.0" }
+$Version = if ($env:VERSION) { $env:VERSION } else { "1.2.1" }
 $Commit = $env:COMMIT
 if (-not $Commit) {
     try {
@@ -36,8 +37,24 @@ $AllTargets = @(
     "linux-arm64",
     "linux-armv7",
     "darwin-amd64",
-    "darwin-arm64"
+    "darwin-arm64",
+    "freebsd-amd64"
 )
+
+function Get-TargetSpec([string]$name) {
+    switch ($name) {
+        "windows-amd64" { return @{ GOOS = "windows"; GOARCH = "amd64"; ArchLabel = "amd64"; AMD64 = $true;  GOARM = "" } }
+        "windows-arm64" { return @{ GOOS = "windows"; GOARCH = "arm64"; ArchLabel = "arm64"; AMD64 = $false; GOARM = "" } }
+        "windows-386"   { return @{ GOOS = "windows"; GOARCH = "386";   ArchLabel = "386";   AMD64 = $false; GOARM = "" } }
+        "linux-amd64"   { return @{ GOOS = "linux";   GOARCH = "amd64"; ArchLabel = "amd64"; AMD64 = $true;  GOARM = "" } }
+        "linux-arm64"   { return @{ GOOS = "linux";   GOARCH = "arm64"; ArchLabel = "arm64"; AMD64 = $false; GOARM = "" } }
+        "linux-armv7"   { return @{ GOOS = "linux";   GOARCH = "arm";   ArchLabel = "armv7"; AMD64 = $false; GOARM = "7" } }
+        "darwin-amd64"  { return @{ GOOS = "darwin";  GOARCH = "amd64"; ArchLabel = "amd64"; AMD64 = $false; GOARM = "" } }
+        "darwin-arm64"  { return @{ GOOS = "darwin";  GOARCH = "arm64"; ArchLabel = "arm64"; AMD64 = $false; GOARM = "" } }
+        "freebsd-amd64" { return @{ GOOS = "freebsd"; GOARCH = "amd64"; ArchLabel = "amd64"; AMD64 = $false; GOARM = "" } }
+    }
+    throw "build.ps1: unknown target '$name'. Valid targets: $($AllTargets -join ', ')"
+}
 
 if (-not $Target -or $Target.Count -eq 0) {
     $Target = @("all")
@@ -76,6 +93,7 @@ if (-not (Get-Command $Go -ErrorAction SilentlyContinue)) {
 New-Item -ItemType Directory -Force -Path "dist" | Out-Null
 
 $ldflags = "-s -w -X tash.dev/tash/internal/version.Version=$Version -X tash.dev/tash/internal/version.Commit=$Commit -X tash.dev/tash/internal/version.Date=$Date"
+$built = @()
 
 # Save and restore Go environment variables so the caller's shell is unaffected.
 $saved = @{}
@@ -87,38 +105,25 @@ try {
     $env:CGO_ENABLED = "0"
 
     foreach ($t in $resolved) {
-        $goos = $null
-        $goarch = $null
-        $archLabel = $null
-        $amd64 = $false
-        $goarm = $null
-
-        switch ($t) {
-            "windows-amd64" { $goos = "windows"; $goarch = "amd64"; $amd64 = $true }
-            "windows-arm64" { $goos = "windows"; $goarch = "arm64" }
-            "windows-386"   { $goos = "windows"; $goarch = "386" }
-            "linux-amd64"   { $goos = "linux";   $goarch = "amd64"; $amd64 = $true }
-            "linux-arm64"   { $goos = "linux";   $goarch = "arm64" }
-            "linux-armv7"   { $goos = "linux";   $goarch = "arm"; $archLabel = "armv7"; $goarm = "7" }
-            "darwin-amd64"  { $goos = "darwin";  $goarch = "amd64" }
-            "darwin-arm64"  { $goos = "darwin";  $goarch = "arm64" }
-        }
-
-        if (-not $archLabel) { $archLabel = $goarch }
+        $spec = Get-TargetSpec $t
+        $goos = $spec.GOOS
+        $goarch = $spec.GOARCH
+        $archLabel = $spec.ArchLabel
         $binary = "tash_${goos}_${archLabel}"
         if ($goos -eq "windows") { $binary += ".exe" }
         $out = Join-Path "dist" $binary
 
         $env:GOOS = $goos
         $env:GOARCH = $goarch
-        if ($amd64) { $env:GOAMD64 = "v1" } else { Remove-Item Env:GOAMD64 -ErrorAction SilentlyContinue }
-        if ($goarm) { $env:GOARM = $goarm } else { Remove-Item Env:GOARM -ErrorAction SilentlyContinue }
+        if ($spec.AMD64) { $env:GOAMD64 = "v1" } else { Remove-Item Env:GOAMD64 -ErrorAction SilentlyContinue }
+        if ($spec.GOARM) { $env:GOARM = $spec.GOARM } else { Remove-Item Env:GOARM -ErrorAction SilentlyContinue }
 
         Write-Host "==> $t -> dist/$binary"
         & $Go build -trimpath -ldflags $ldflags -o $out ./cmd/tash
         if ($LASTEXITCODE -ne 0) {
             throw "go build failed for $t (exit $LASTEXITCODE)"
         }
+        $built += $out
     }
 } finally {
     foreach ($v in $saved.Keys) {
@@ -126,14 +131,46 @@ try {
     }
 }
 
-# Write checksums for every release binary currently in dist/.
-$sums = @()
-Get-ChildItem -Path "dist" -File -Filter "tash_*" |
-    Sort-Object Name |
-    ForEach-Object {
-        $hash = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLowerInvariant()
-        $sums += "$hash  $($_.Name)"
+# Portable archives: binary, launcher, installer and documentation in one folder.
+foreach ($t in $resolved) {
+    $spec = Get-TargetSpec $t
+    $goos = $spec.GOOS
+    $archLabel = $spec.ArchLabel
+    $binary = "tash_${goos}_${archLabel}"
+    if ($goos -eq "windows") { $binary += ".exe" }
+    $out = Join-Path "dist" $binary
+    $archiveLines = & $Go run ./scripts/portable "-version=$Version" "-os=$goos" "-arch=$archLabel" "-binary=$out" "-out=dist" "-docs=." "-scripts=scripts"
+    if ($LASTEXITCODE -ne 0) {
+        throw "portable archive failed for $t (exit $LASTEXITCODE)"
     }
+    $archive = @($archiveLines | Where-Object { $_ -and $_.Trim() } | Select-Object -Last 1)
+    if (-not $archive) {
+        throw "portable archive for $t did not report an output path"
+    }
+    $archive = $archive.Trim()
+    Write-Host "==> portable $t -> $archive"
+    $built += $archive
+}
+
+# Standalone installers alongside the release artifacts.
+foreach ($name in @("install.ps1", "install.cmd", "install.sh")) {
+    $src = Join-Path "scripts" $name
+    $dst = Join-Path "dist" $name
+    Copy-Item -LiteralPath $src -Destination $dst -Force
+    Write-Host "==> installer scripts/$name -> dist/$name"
+    $built += $dst
+}
+
+# Write checksums for every artifact produced by this build.
+$sums = @()
+foreach ($file in @($built | Sort-Object -Unique)) {
+    $full = if ([IO.Path]::IsPathRooted($file)) { $file } else { Join-Path (Get-Location).Path $file }
+    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
+        throw "release artifact missing: $file"
+    }
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $full).Hash.ToLowerInvariant()
+    $sums += "$hash  $(Split-Path -Leaf $full)"
+}
 $sumsPath = Join-Path "dist" "SHA256SUMS"
 [System.IO.File]::WriteAllText((Join-Path (Get-Location).Path $sumsPath), (($sums -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
 

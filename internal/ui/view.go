@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -25,7 +24,7 @@ func (a *App) View() string {
 	// Belt and braces: no line may ever reach the terminal's final column
 	// (see layoutWidth). The layout already fits within width-1, so this is a
 	// no-op unless a view forgets to size itself.
-	if a.width > 1 && os.Getenv("TASH_DBG_FULLWIDTH") != "1" {
+	if a.width > 1 {
 		parts := strings.Split(frame, "\n")
 		for i, l := range parts {
 			if ansi.StringWidth(l) > a.width-1 {
@@ -44,9 +43,6 @@ func (a *App) View() string {
 // a bare cursor-down escape the cursor drifts, shifting the frame up and
 // leaving stale rows from the previous page behind.
 func (a *App) layoutWidth() int {
-	if os.Getenv("TASH_DBG_FULLWIDTH") == "1" {
-		return maxInt(1, a.width)
-	}
 	if a.width <= 1 {
 		return maxInt(1, a.width)
 	}
@@ -61,32 +57,57 @@ func (a *App) view() string {
 		return a.renderTooSmall()
 	}
 	w := a.layoutWidth()
-	narrow := w < 92
 	header := a.renderHeader(w)
-	footer := a.renderFooter(w)
-	navBar := 0
-	if narrow {
-		navBar = 1
+	footerLines := a.renderFooterLines(w)
+	footerH := len(footerLines)
+
+	pos := a.cfg.Nav.Position
+	horizontal := pos == "top" || pos == "bottom"
+	if w < 92 && !horizontal {
+		// Narrow terminals keep a horizontal strip so the content area
+		// stays usable; the top/bottom preference is still respected.
+		horizontal = true
+		if pos != "bottom" {
+			pos = "top"
+		}
 	}
-	contentH := a.height - 2 - navBar
+	navH := 0
+	if horizontal {
+		navH = 1
+	}
+	contentH := a.height - 1 - footerH - navH
 	if contentH < 4 {
 		contentH = 4
 	}
 	var body []string
-	if narrow {
-		body = append(body, padRight(hardClip(a.renderNavStrip(w), w), w))
-		body = append(body, fitViewLines(a.renderMain(w, contentH), w, contentH)...)
+	if horizontal {
+		navLine := padRight(hardClip(a.renderNavStrip(w), w), w)
+		mainLines := fitViewLines(a.renderMain(w, contentH), w, contentH)
+		if pos == "bottom" {
+			body = append(body, mainLines...)
+			body = append(body, navLine)
+		} else {
+			body = append(body, navLine)
+			body = append(body, mainLines...)
+		}
 	} else {
 		mainW := w - sidebarWidth - 1
 		side := a.renderSidebar(sidebarWidth, contentH)
 		main := a.renderMain(mainW, contentH)
-		joined := hjoin(1, side, main)
+		var joined []string
+		if pos == "right" {
+			joined = hjoin(1, main, side)
+		} else {
+			joined = hjoin(1, side, main)
+		}
 		body = fitViewLines(joined, w, contentH)
 	}
-	lines := make([]string, 0, a.height)
+	lines := make([]string, 0, a.height+footerH)
 	lines = append(lines, padRight(hardClip(header, w), w))
 	lines = append(lines, body...)
-	lines = append(lines, padRight(hardClip(footer, w), w))
+	for _, fl := range footerLines {
+		lines = append(lines, padRight(hardClip(fl, w), w))
+	}
 	return strings.Join(fitViewLines(lines, w, a.height), "\n")
 }
 
@@ -141,7 +162,7 @@ func (a *App) renderHeader(width int) string {
 	}
 	rightParts = append(rightParts, a.refreshIndicator())
 	if a.cfg.ShowClock {
-		rightParts = append(rightParts, boldFG(p.Text).Render(a.now.Format("Mon 15:04:05")))
+		rightParts = append(rightParts, boldFG(p.Text).Render(a.cfg.FormatClock(a.now)))
 	}
 	host := a.headerHost()
 	if host != "" && width >= 118 {
@@ -306,54 +327,145 @@ func (a *App) renderSidebar(width, height int) []string {
 
 // Footer ---------------------------------------------------------------------
 
-func (a *App) renderFooter(width int) string {
-	p := a.palette()
-	var hints string
+// footerHintPairs returns the key/label pairs shown in the footer for the
+// current overlay or page.
+func (a *App) footerHintPairs() []string {
 	switch a.overlay {
 	case overlayPalette:
-		hints = a.keyHints("↑↓", "select", "enter", "run", "tab", "complete", "esc", "close")
+		return []string{"↑↓", "select", "enter", "run", "tab", "complete", "esc", "close"}
 	case overlayPrompt:
-		hints = a.keyHints("enter", "confirm", "esc", "cancel")
+		return []string{"enter", "confirm", "esc", "cancel"}
 	case overlayConfirm:
-		hints = a.keyHints("y", "confirm", "n / esc", "cancel")
+		return []string{"y", "confirm", "n / esc", "cancel"}
 	case overlayDetail:
-		hints = a.keyHints("↑↓ j/k", "scroll", "pgup/pgdn", "page", "esc", "close")
-	default:
-		hints = a.pageHints()
+		return []string{"↑↓ j/k", "scroll", "pgup/pgdn", "page", "g/G", "start/end", "esc", "close"}
 	}
-	if a.toast != "" && a.overlay == overlayNone {
-		toast := boldFG(p.Accent).Render(a.sym("✦ ", "* ") + a.toast)
-		if width >= 96 && ansi.StringWidth(hints)+ansi.StringWidth(toast)+4 <= width {
-			gap := width - ansi.StringWidth(hints) - ansi.StringWidth(toast) - 2
-			return " " + hints + strings.Repeat(" ", gap) + toast + " "
-		}
-		return " " + hardClip(toast, width-2)
-	}
-	return " " + hardClip(hints, width-2)
+	return a.pageHintPairs()
 }
 
-func (a *App) pageHints() string {
+func (a *App) pageHintPairs() []string {
+	key := func(action string) string { return config.KeyLabel(a.cfg.Key(action)) }
 	switch a.active {
 	case PageDeck:
-		return a.keyHints("c", "catalog", "d", "docker", "n", "network", "m", "map", ":", "commands", "?", "help")
+		return []string{
+			"c", "catalog", "d", "docker", "n", "network", "m", "map",
+			"s", "settings", "p", "plugins", ":", "commands", "?", "help",
+		}
 	case PageNetwork:
-		return a.keyHints("↑↓", "select", "p", "ping", "s", "message", "f", "send file", "a", "agent", "g", "new key", "k", "key")
+		return []string{
+			"↑↓", "select", "enter", "details", "p", "ping", "s", "message",
+			"f", "send file", "a", "agent", "g", "new key", "k", "key",
+		}
 	case PageDocker:
-		return a.keyHints("↑↓", "select", "[ ]", "tabs", "s", "start/stop", "R", "restart", "l", "logs", "d", "remove", "c", "catalog")
+		return []string{
+			"↑↓", "select", "[ ]", "tabs", "s", "start/stop", "R", "restart",
+			"l", "logs", "d", "remove", "c", "catalog",
+		}
 	case PageCatalog:
-		return a.keyHints("/", "search", "c", "category", "i", "install", "u", "uninstall", "o", "open", "enter", "details")
+		return []string{
+			"↑↓", "select", "←→", "category", "/", "search", "enter", "details",
+			"i", "install", "u", "uninstall", "o", "open", "esc", "clear search",
+		}
 	case PageMap:
-		return a.keyHints("←↑↓→", "pan", "+/-", "zoom", "a", "fit", "n/p", "point", "g", "relays", "L", "labels", "enter", "details")
+		return []string{
+			"←↑↓→", "pan", "+/-", "zoom", "a", "fit", "n/p", "point",
+			"g", "relays", "L", "labels", "enter", "details",
+		}
 	case PageNAS:
-		return a.keyHints("↑↓", "select", "enter", "open", "u", "upload", "n", "folder", "d", "delete", "q", "quota", "p", "device")
+		return []string{
+			"↑↓", "select", "enter", "open / download", "backspace", "up",
+			key("nas_upload"), "upload", key("nas_newdir"), "folder",
+			key("nas_open"), "open local", key("nas_delete"), "delete",
+			key("nas_device"), "device", key("nas_quota"), "quota",
+			key("nas_toggle"), "enable / disable",
+		}
 	case PagePlugins:
-		return a.keyHints("↑↓", "select", "space", "enable", "o", "run now", "n", "sample", "R", "reload", "enter", "details")
+		return []string{
+			"↑↓", "select", "space", "enable", "o", "run now",
+			"n", "sample", "R", "reload", "enter", "details",
+		}
 	case PageSettings:
-		return a.keyHints("↑↓", "move", "←→", "change", "enter/space", "toggle", "t", "theme", "esc", "back")
+		return []string{
+			"↑↓", "move", "←→", "change", "enter", "toggle / run",
+			"K/J", "move deck card", "t", "theme", "r", "refresh",
+		}
 	case PageAbout:
-		return a.keyHints("o", "website", "d", "docs", "l", "terms", "?", "help", ":", "commands")
+		return []string{
+			"o", "website", "d", "docs", "l", "terms", "?", "help", ":", "commands",
+		}
 	}
-	return ""
+	return nil
+}
+
+// renderFooterLines wraps the footer hints to the available width and keeps
+// every line within width-1 columns. At most three hint lines are produced.
+func (a *App) renderFooterLines(width int) []string {
+	p := a.palette()
+	if width <= 4 {
+		return []string{""}
+	}
+	// One leading space plus a reserved trailing column.
+	maxContent := maxInt(8, width-2)
+	sep := a.sym("  ·  ", "  |  ")
+	sepW := ansi.StringWidth(sep)
+
+	pairs := a.footerHintPairs()
+	var segs []string
+	for i := 0; i+1 < len(pairs); i += 2 {
+		k := boldFG(p.Primary).Render(a.arrowsText(pairs[i]))
+		l := fg(p.Muted).Render(a.txt(pairs[i+1]))
+		segs = append(segs, k+" "+l)
+	}
+
+	const maxLines = 3
+	var lines []string
+	cur := ""
+	curW := 0
+	for _, seg := range segs {
+		sw := ansi.StringWidth(seg)
+		if sw > maxContent {
+			seg = hardClip(seg, maxContent)
+			sw = maxContent
+		}
+		if cur == "" {
+			cur, curW = seg, sw
+			continue
+		}
+		if curW+sepW+sw > maxContent {
+			lines = append(lines, cur)
+			if len(lines) >= maxLines {
+				break
+			}
+			cur, curW = seg, sw
+			continue
+		}
+		cur += fg(p.Faint).Render(sep) + seg
+		curW += sepW + sw
+	}
+	if cur != "" && len(lines) < maxLines {
+		lines = append(lines, cur)
+	}
+	if len(lines) == 0 {
+		lines = []string{""}
+	}
+
+	if a.toast != "" && a.overlay == overlayNone {
+		toast := boldFG(p.Accent).Render(a.sym("✦ ", "* ") + a.toast)
+		tw := ansi.StringWidth(toast)
+		if tw+ansi.StringWidth(lines[0])+4 <= maxContent {
+			gap := maxContent - ansi.StringWidth(lines[0]) - tw
+			lines[0] += strings.Repeat(" ", gap) + toast
+		} else {
+			// Temporarily show the toast in place of the first hint line so
+			// the footer height never jumps while a toast is visible.
+			lines[0] = hardClip(toast, maxContent)
+		}
+	}
+
+	for i := range lines {
+		lines[i] = " " + lines[i]
+	}
+	return lines
 }
 
 // Main region ----------------------------------------------------------------

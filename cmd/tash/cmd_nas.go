@@ -15,7 +15,7 @@ import (
 
 const nasUsage = `Usage: tash nas <command> [flags]
 
-Tashnet NAS is Tash's shared storage space (tab 6 in the dashboard). Any
+Tashnet NAS is Tash's shared storage space (the NAS page in the dashboard). Any
 device on the same Tashnet network key can browse, upload, download and manage
 files in the local NAS folder or on a peer over the encrypted tailnet.
 

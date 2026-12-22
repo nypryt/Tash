@@ -1,14 +1,14 @@
 # Tash — build, test and release helpers.
 #
 #   make build   current platform -> dist/tash[.exe]
-#   make cross   all release targets -> dist/tash_<os>_<arch>[.exe] + dist/SHA256SUMS
+#   make cross   all release targets -> dist/tash_<os>_<arch>[.exe], portable archives, installers + dist/SHA256SUMS
 #   make test    go test ./...
 #   make vet     go vet ./...
 #   make fmt     go fmt ./...
 #   make run     go run ./cmd/tash --demo
 #   make clean   remove dist/ and bin/
 
-VERSION ?= 0.1.0
+VERSION ?= 1.2.1
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 

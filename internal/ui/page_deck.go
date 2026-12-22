@@ -257,7 +257,7 @@ func (a *App) cardIcon(id string) string {
 	case "plugins":
 		u, ascii = "✦", "+"
 	case "quick":
-		u, ascii = "⚡", ">"
+		u, ascii = "⌁", ">"
 	case "activity":
 		u, ascii = "◔", "o"
 	}
@@ -520,7 +520,7 @@ func (a *App) tashnetCardBody(w int) []string {
 		}
 		for i := len(msgs) - 1; i >= 0; i-- {
 			m := msgs[i]
-			left := a.sym("✉", ">") + " " + boldFG(p.Secondary).Render(a.trunc(m.From, 12)) + " " + fg(p.Text).Render(a.trunc(m.Text, maxInt(4, w-26)))
+			left := a.sym("◫", ">") + " " + boldFG(p.Secondary).Render(a.trunc(m.From, 12)) + " " + fg(p.Text).Render(a.trunc(m.Text, maxInt(4, w-26)))
 			b = append(b, alignLR(left, fg(p.Faint).Render(relTime(m.At, a.now)), w))
 		}
 	} else {

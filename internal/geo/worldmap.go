@@ -34,6 +34,49 @@ func (v View) LatSpan() float64 {
 	return 180 / z
 }
 
+// DefaultFontAspect is the usual terminal cell height/width ratio.
+const DefaultFontAspect = 2.0
+
+func fontAspect(a float64) float64 {
+	if a < 0.25 || math.IsNaN(a) || math.IsInf(a, 0) {
+		return DefaultFontAspect
+	}
+	return a
+}
+
+// Spans returns the visible longitude and latitude spans for a grid of w×h
+// cells. The spans are chosen so that a degree of longitude and a degree of
+// latitude cover the same physical distance on screen (cells are fontAspect
+// times taller than they are wide), which keeps continents from being
+// stretched or squashed on panels of any shape.
+//
+// Zoom 1 shows the largest undistorted window that fits inside the world
+// (360°×180°). Higher zoom levels shrink both spans by the same factor.
+func (v View) Spans(w, h int, aspect float64) (lonSpan, latSpan float64) {
+	if w < 1 {
+		w = 1
+	}
+	if h < 1 {
+		h = 1
+	}
+	aspect = fontAspect(aspect)
+	z := v.Zoom
+	if z < 1 {
+		z = 1
+	}
+	ratio := float64(w) / (float64(h) * aspect)
+	lon := 180 * ratio
+	if lon > 360 {
+		lon = 360
+	}
+	lat := lon / ratio
+	if lat > 180 {
+		lat = 180
+		lon = lat * ratio
+	}
+	return lon / z, lat / z
+}
+
 // CellKind tells the renderer which color to use.
 type CellKind int
 
@@ -97,8 +140,7 @@ func Render(opts RenderOpts) [][]Cell {
 	if view.Zoom < 1 {
 		view.Zoom = 1
 	}
-	lonSpan := view.LonSpan()
-	latSpan := view.LatSpan()
+	lonSpan, latSpan := view.Spans(w, h, opts.FontAspect)
 	centerLat := ClampLat(view.CenterLat)
 	centerLon := NormalizeLon(view.CenterLon)
 
@@ -145,7 +187,7 @@ func Render(opts RenderOpts) [][]Cell {
 		if !validCoord(m.Lat, m.Lon) {
 			continue
 		}
-		x, y, ok := project(view, w, h, m.Lat, m.Lon)
+		x, y, ok := project(view, w, h, fontAspect(opts.FontAspect), m.Lat, m.Lon)
 		if !ok {
 			continue
 		}
@@ -182,17 +224,23 @@ func Render(opts RenderOpts) [][]Cell {
 	return grid
 }
 
-// Project converts a coordinate to cell coordinates in the view.
+// Project converts a coordinate to cell coordinates in the view using the
+// default font aspect (2.0). Use ProjectAspect when the renderer uses another.
 func Project(view View, w, h int, lat, lon float64) (int, int, bool) {
-	return project(view, w, h, lat, lon)
+	return project(view, w, h, DefaultFontAspect, lat, lon)
 }
 
-func project(view View, w, h int, lat, lon float64) (int, int, bool) {
+// ProjectAspect converts a coordinate to cell coordinates for a grid rendered
+// with the given font aspect.
+func ProjectAspect(view View, w, h int, aspect, lat, lon float64) (int, int, bool) {
+	return project(view, w, h, aspect, lat, lon)
+}
+
+func project(view View, w, h int, aspect float64, lat, lon float64) (int, int, bool) {
 	if view.Zoom < 1 {
 		view.Zoom = 1
 	}
-	lonSpan := view.LonSpan()
-	latSpan := view.LatSpan()
+	lonSpan, latSpan := view.Spans(w, h, aspect)
 	dLon := NormalizeLon(lon - view.CenterLon)
 	dLat := lat - view.CenterLat
 	if math.Abs(dLon) > lonSpan/2 || math.Abs(dLat) > latSpan/2 {
@@ -206,8 +254,16 @@ func project(view View, w, h int, lat, lon float64) (int, int, bool) {
 	return x, y, true
 }
 
-// Fit computes a view that contains every valid marker with a little padding.
+// Fit computes a view that contains every valid marker with a little padding
+// using the default font aspect (2.0).
 func Fit(markers []Marker, w, h int) View {
+	return FitAspect(markers, w, h, DefaultFontAspect)
+}
+
+// FitAspect is Fit for a grid rendered with the given font aspect. Zoom is
+// limited by whichever screen dimension is tighter so the view stays
+// undistorted.
+func FitAspect(markers []Marker, w, h int, aspect float64) View {
 	minLat, maxLat := 90.0, -90.0
 	minLon, maxLon := 180.0, -180.0
 	count := 0
@@ -226,9 +282,10 @@ func Fit(markers []Marker, w, h int) View {
 	}
 	centerLat := (minLat + maxLat) / 2
 	centerLon := (minLon + maxLon) / 2
-	latSpan := math.Max(maxLat-minLat, 12)
-	lonSpan := math.Max(maxLon-minLon, 12)
-	zoom := math.Min(360/lonSpan, 180/latSpan) * 0.78
+	needLat := math.Max(maxLat-minLat, 12)
+	needLon := math.Max(maxLon-minLon, 12)
+	baseLon, baseLat := (View{Zoom: 1}).Spans(w, h, aspect)
+	zoom := math.Min(baseLon/needLon, baseLat/needLat) * 0.78
 	if zoom < 1 {
 		zoom = 1
 	}
