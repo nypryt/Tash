@@ -33,7 +33,7 @@ func main() {
 	binary := flag.String("binary", "", "path to the built tash binary")
 	outDir := flag.String("out", "dist", "output directory")
 	docsDir := flag.String("docs", ".", "directory containing README.md, LICENSE, NOTICE and TERMS.md")
-	scriptsDir := flag.String("scripts", "scripts", "directory containing the installer scripts")
+	scriptsDir := flag.String("scripts", "scripts", "directory containing the portable launcher scripts")
 	flag.Parse()
 
 	if *version == "" || *goos == "" || *arch == "" || *binary == "" {
@@ -64,13 +64,10 @@ func main() {
 	if *goos == "windows" {
 		entries = append(entries,
 			entry{name: "tash.cmd", src: filepath.Join(*scriptsDir, "portable.cmd"), mode: 0o755},
-			entry{name: "install.ps1", src: filepath.Join(*scriptsDir, "install.ps1"), mode: 0o755},
-			entry{name: "install.cmd", src: filepath.Join(*scriptsDir, "install.cmd"), mode: 0o755},
 		)
 	} else {
 		entries = append(entries,
 			entry{name: "tash.sh", src: filepath.Join(*scriptsDir, "portable.sh"), mode: 0o755},
-			entry{name: "install.sh", src: filepath.Join(*scriptsDir, "install.sh"), mode: 0o755},
 		)
 	}
 

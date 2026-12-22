@@ -11,6 +11,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+ROOT="$(pwd)"
 
 GO="${GO:-go}"
 VERSION="${VERSION:-1.2.1}"
@@ -62,6 +63,7 @@ for target in "${targets[@]}"; do
 done
 
 mkdir -p dist
+rm -f dist/install.sh dist/install.ps1 dist/install.cmd
 
 LDFLAGS="-s -w -X tash.dev/tash/internal/version.Version=${VERSION} -X tash.dev/tash/internal/version.Commit=${COMMIT} -X tash.dev/tash/internal/version.Date=${DATE}"
 generated=()
@@ -101,7 +103,42 @@ for target in "${targets[@]}"; do
     "$GO" build -trimpath -ldflags "$LDFLAGS" -o "$out" ./cmd/tash
   generated+=("$out")
 
-  # Portable archive: binary, launcher, installer and documentation.
+  # Native installer executable embedding the binary, docs and Terms.
+  if [ "$goos" = "windows" ]; then
+    installer_name="tash_${VERSION}_${goos}_${arch}_setup.exe"
+  else
+    installer_name="tash_${VERSION}_${goos}_${arch}_installer"
+  fi
+  installer_out="$ROOT/dist/${installer_name}"
+  stage="$(mktemp -d "${TMPDIR:-/tmp}/tash-installer.XXXXXX")"
+  mkdir -p "$stage/payload"
+  if [ "$goos" = "windows" ]; then
+    cp "$out" "$stage/payload/tash.exe"
+  else
+    cp "$out" "$stage/payload/tash"
+  fi
+  for doc in README.md LICENSE NOTICE TERMS.md; do
+    [ -f "$doc" ] && cp "$doc" "$stage/payload/$doc"
+  done
+  for src in scripts/installer/*.go; do
+    case "$src" in
+      *_test.go) ;;
+      *) cp "$src" "$stage/" ;;
+    esac
+  done
+  printf 'module tashinstaller\n\ngo 1.21\n' > "$stage/go.mod"
+  installer_ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildDate=${DATE} -X main.targetOS=${goos} -X main.targetArch=${arch}"
+  echo "==> installer ${target} -> dist/${installer_name}"
+  (
+    cd "$stage"
+    env GOWORK=off GO111MODULE=on CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" ${extra_env[@]+"${extra_env[@]}"} \
+      "$GO" build -trimpath -ldflags "$installer_ldflags" -o "$installer_out" .
+  )
+  rm -rf "$stage"
+  chmod 0755 "$installer_out" 2>/dev/null || true
+  generated+=("dist/${installer_name}")
+
+  # Portable archive: binary, launcher and documentation.
   archive="$("$GO" run ./scripts/portable -version="$VERSION" -os="$goos" -arch="$arch" \
     -binary="$out" -out=dist -docs=. -scripts=scripts)"
   archive="${archive//$'\r'/}"
@@ -112,13 +149,6 @@ for target in "${targets[@]}"; do
   fi
   echo "==> portable ${target} -> ${archive}"
   generated+=("$archive")
-done
-
-# Standalone installers alongside the release artifacts.
-for script in install.sh install.ps1 install.cmd; do
-  cp "scripts/${script}" "dist/${script}"
-  chmod 0755 "dist/${script}"
-  generated+=("dist/${script}")
 done
 
 # Write checksums for every artifact produced by this build.

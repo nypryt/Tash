@@ -5,10 +5,11 @@ import (
 	"strings"
 )
 
-// Point is a lat/lon vertex of a rough continent outline.
+// Point is a lon/lat vertex of a rough continent outline. The literals in
+// buildLand are written in (longitude, latitude) order.
 type Point struct {
-	Lat float64
 	Lon float64
+	Lat float64
 }
 
 // View describes the visible window of the equirectangular projection.
@@ -50,8 +51,10 @@ func fontAspect(a float64) float64 {
 // times taller than they are wide), which keeps continents from being
 // stretched or squashed on panels of any shape.
 //
-// Zoom 1 shows the largest undistorted window that fits inside the world
-// (360°×180°). Higher zoom levels shrink both spans by the same factor.
+// At zoom 1 the entire 360°×180° world is always visible: whichever axis has
+// room to spare becomes an ocean margin, so the map is letterboxed instead of
+// cropping or distorting the planet. Higher zoom levels shrink both spans by
+// the same factor.
 func (v View) Spans(w, h int, aspect float64) (lonSpan, latSpan float64) {
 	if w < 1 {
 		w = 1
@@ -64,17 +67,47 @@ func (v View) Spans(w, h int, aspect float64) (lonSpan, latSpan float64) {
 	if z < 1 {
 		z = 1
 	}
+	// Physical width / height of the panel. A degree of longitude must use
+	// 1/ratio as many cells as a degree of latitude.
 	ratio := float64(w) / (float64(h) * aspect)
-	lon := 180 * ratio
-	if lon > 360 {
-		lon = 360
-	}
-	lat := lon / ratio
-	if lat > 180 {
-		lat = 180
+	// The world itself has a 360/180 = 2:1 physical aspect. Preserve it and
+	// letterbox the axis that has extra room.
+	lon, lat := 360.0, 180.0
+	if ratio > 2 {
 		lon = lat * ratio
+	} else {
+		lat = lon / ratio
 	}
 	return lon / z, lat / z
+}
+
+// viewForGrid normalizes a view for a w×h grid: zoom is at least 1, the
+// center stays clamped so the visible window never leaves the world, and a
+// fully visible axis is centered at zero.
+func viewForGrid(view View, w, h int, aspect float64) (lonSpan, latSpan, centerLon, centerLat float64) {
+	if view.Zoom < 1 || math.IsNaN(view.Zoom) || math.IsInf(view.Zoom, 0) {
+		view.Zoom = 1
+	}
+	lonSpan, latSpan = view.Spans(w, h, aspect)
+	centerLon = NormalizeLon(view.CenterLon)
+	centerLat = ClampLat(view.CenterLat)
+	if lonSpan >= 360-1e-9 {
+		centerLon = 0
+	}
+	maxLat := 90 - latSpan/2
+	if maxLat < 0 {
+		maxLat = 0
+	}
+	if maxLat > 89 {
+		maxLat = 89
+	}
+	if centerLat > maxLat {
+		centerLat = maxLat
+	}
+	if centerLat < -maxLat {
+		centerLat = -maxLat
+	}
+	return lonSpan, latSpan, centerLon, centerLat
 }
 
 // CellKind tells the renderer which color to use.
@@ -140,9 +173,8 @@ func Render(opts RenderOpts) [][]Cell {
 	if view.Zoom < 1 {
 		view.Zoom = 1
 	}
-	lonSpan, latSpan := view.Spans(w, h, opts.FontAspect)
-	centerLat := ClampLat(view.CenterLat)
-	centerLon := NormalizeLon(view.CenterLon)
+	aspect := fontAspect(opts.FontAspect)
+	lonSpan, latSpan, centerLon, centerLat := viewForGrid(view, w, h, aspect)
 
 	land := opts.LandRune
 	if land == 0 {
@@ -162,14 +194,24 @@ func Render(opts RenderOpts) [][]Cell {
 		row := make([]Cell, w)
 		lat := centerLat + latSpan/2 - (float64(y)+0.5)/float64(h)*latSpan
 		for x := 0; x < w; x++ {
-			lon := centerLon - lonSpan/2 + (float64(x)+0.5)/float64(w)*lonSpan
-			lon = NormalizeLon(lon)
-			if isLand(lat, lon) {
+			rawLon := centerLon - lonSpan/2 + (float64(x)+0.5)/float64(w)*lonSpan
+			inWorld := lat >= -90 && lat <= 90
+			lon := rawLon
+			if lonSpan > 360+1e-9 {
+				// When the panel is wider than the world, the extra columns
+				// are ocean margins: do not repeat continents into them.
+				if rawLon < -180 || rawLon > 180 {
+					inWorld = false
+				}
+			} else {
+				lon = NormalizeLon(rawLon)
+			}
+			if inWorld && isLand(lat, lon) {
 				row[x] = Cell{R: land, Kind: CellLand}
 			} else {
 				row[x] = Cell{R: ocean, Kind: CellOcean}
 			}
-			if opts.ShowGrid && onGrid(lat, lon) && row[x].Kind == CellOcean {
+			if opts.ShowGrid && inWorld && onGrid(lat, lon) && row[x].Kind == CellOcean {
 				row[x] = Cell{R: gridRune, Kind: CellGrid}
 			}
 		}
@@ -237,12 +279,12 @@ func ProjectAspect(view View, w, h int, aspect, lat, lon float64) (int, int, boo
 }
 
 func project(view View, w, h int, aspect float64, lat, lon float64) (int, int, bool) {
-	if view.Zoom < 1 {
+	if view.Zoom < 1 || math.IsNaN(view.Zoom) || math.IsInf(view.Zoom, 0) {
 		view.Zoom = 1
 	}
-	lonSpan, latSpan := view.Spans(w, h, aspect)
-	dLon := NormalizeLon(lon - view.CenterLon)
-	dLat := lat - view.CenterLat
+	lonSpan, latSpan, centerLon, centerLat := viewForGrid(view, w, h, aspect)
+	dLon := NormalizeLon(lon - centerLon)
+	dLat := lat - centerLat
 	if math.Abs(dLon) > lonSpan/2 || math.Abs(dLat) > latSpan/2 {
 		return 0, 0, false
 	}
@@ -286,13 +328,28 @@ func FitAspect(markers []Marker, w, h int, aspect float64) View {
 	needLon := math.Max(maxLon-minLon, 12)
 	baseLon, baseLat := (View{Zoom: 1}).Spans(w, h, aspect)
 	zoom := math.Min(baseLon/needLon, baseLat/needLat) * 0.78
-	if zoom < 1 {
+	if zoom < 1 || math.IsNaN(zoom) || math.IsInf(zoom, 0) {
 		zoom = 1
 	}
 	if zoom > 9 {
 		zoom = 9
 	}
-	return View{CenterLat: ClampLat(centerLat), CenterLon: NormalizeLon(centerLon), Zoom: zoom}
+	latSpan := baseLat / zoom
+	lonSpan := baseLon / zoom
+	if lonSpan >= 360-1e-9 {
+		centerLon = 0
+	} else {
+		centerLon = NormalizeLon(centerLon)
+	}
+	latLimit := 90 - latSpan/2
+	if latLimit < 0 {
+		latLimit = 0
+	}
+	if latLimit > 89 {
+		latLimit = 89
+	}
+	centerLat = math.Max(-latLimit, math.Min(latLimit, centerLat))
+	return View{CenterLat: ClampLat(centerLat), CenterLon: centerLon, Zoom: zoom}
 }
 
 func validCoord(lat, lon float64) bool {

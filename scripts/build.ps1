@@ -91,13 +91,17 @@ if (-not (Get-Command $Go -ErrorAction SilentlyContinue)) {
 }
 
 New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+foreach ($obsolete in @("install.ps1", "install.cmd", "install.sh")) {
+    $old = Join-Path "dist" $obsolete
+    if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
+}
 
 $ldflags = "-s -w -X tash.dev/tash/internal/version.Version=$Version -X tash.dev/tash/internal/version.Commit=$Commit -X tash.dev/tash/internal/version.Date=$Date"
 $built = @()
 
 # Save and restore Go environment variables so the caller's shell is unaffected.
 $saved = @{}
-foreach ($v in @("CGO_ENABLED", "GOOS", "GOARCH", "GOAMD64", "GOARM")) {
+foreach ($v in @("CGO_ENABLED", "GOOS", "GOARCH", "GOAMD64", "GOARM", "GOWORK", "GO111MODULE")) {
     $saved[$v] = [Environment]::GetEnvironmentVariable($v, "Process")
 }
 
@@ -124,6 +128,50 @@ try {
             throw "go build failed for $t (exit $LASTEXITCODE)"
         }
         $built += $out
+
+        # Native installer executable embedding the binary, docs and Terms.
+        if ($goos -eq "windows") {
+            $installerName = "tash_${Version}_${goos}_${archLabel}_setup.exe"
+        } else {
+            $installerName = "tash_${Version}_${goos}_${archLabel}_installer"
+        }
+        $repoRoot = (Get-Location).Path
+        $installerOut = Join-Path (Join-Path $repoRoot "dist") $installerName
+        $stage = Join-Path ([IO.Path]::GetTempPath()) ("tash-installer-build-" + [Guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Force -Path $stage | Out-Null
+        try {
+            $payload = Join-Path $stage "payload"
+            New-Item -ItemType Directory -Force -Path $payload | Out-Null
+            $payloadBin = if ($goos -eq "windows") { "tash.exe" } else { "tash" }
+            Copy-Item -LiteralPath (Join-Path $repoRoot $out) -Destination (Join-Path $payload $payloadBin) -Force
+            foreach ($doc in @("README.md", "LICENSE", "NOTICE", "TERMS.md")) {
+                $docSrc = Join-Path $repoRoot $doc
+                if (Test-Path -LiteralPath $docSrc) {
+                    Copy-Item -LiteralPath $docSrc -Destination (Join-Path $payload $doc) -Force
+                }
+            }
+            Get-ChildItem -LiteralPath (Join-Path $repoRoot "scripts\installer") -Filter "*.go" -File |
+                Where-Object { $_.Name -notlike "*_test.go" } |
+                ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $stage $_.Name) -Force }
+            $goMod = "module tashinstaller`n`ngo 1.21`n"
+            [IO.File]::WriteAllText((Join-Path $stage "go.mod"), $goMod, (New-Object System.Text.UTF8Encoding($false)))
+            $env:GOWORK = "off"
+            $env:GO111MODULE = "on"
+            $instLd = "-s -w -X main.version=$Version -X main.commit=$Commit -X main.buildDate=$Date -X main.targetOS=$goos -X main.targetArch=$archLabel"
+            Push-Location $stage
+            try {
+                Write-Host "==> installer $t -> dist/$installerName"
+                & $Go build -trimpath -ldflags $instLd -o $installerOut .
+                if ($LASTEXITCODE -ne 0) {
+                    throw "installer build failed for $t (exit $LASTEXITCODE)"
+                }
+            } finally {
+                Pop-Location
+            }
+            $built += $installerOut
+        } finally {
+            Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
 } finally {
     foreach ($v in $saved.Keys) {
@@ -131,7 +179,7 @@ try {
     }
 }
 
-# Portable archives: binary, launcher, installer and documentation in one folder.
+# Portable archives: binary, launcher and documentation in one folder.
 foreach ($t in $resolved) {
     $spec = Get-TargetSpec $t
     $goos = $spec.GOOS
@@ -150,15 +198,6 @@ foreach ($t in $resolved) {
     $archive = $archive.Trim()
     Write-Host "==> portable $t -> $archive"
     $built += $archive
-}
-
-# Standalone installers alongside the release artifacts.
-foreach ($name in @("install.ps1", "install.cmd", "install.sh")) {
-    $src = Join-Path "scripts" $name
-    $dst = Join-Path "dist" $name
-    Copy-Item -LiteralPath $src -Destination $dst -Force
-    Write-Host "==> installer scripts/$name -> dist/$name"
-    $built += $dst
 }
 
 # Write checksums for every artifact produced by this build.
