@@ -35,11 +35,7 @@
  ? help
 ```
 
-<<<<<<< HEAD
- > -> Run `tash render --demo --page deck` , or `tash --demo` to explore the live dashboard with simulated data.
-=======
- > -> Run `tash render --demo --page deck`, or `tash --demo` to explore the live dashboard with simulated data.
->>>>>>> 00a5d98 (Release 1.2.1: NAS page, aspect-correct map, configurable clock, nav positions, key bindings and portable installers)
+> -> Run `tash render --demo --page deck` , or `tash --demo` to explore the live dashboard with simulated data.
 
 ---
 
