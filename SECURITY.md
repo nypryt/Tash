@@ -5,7 +5,7 @@
 Please report security issues **privately**. Do not open a public issue containing exploit details, proof-of-concept code, keys or tokens.
 
 - Prefer GitHub's private vulnerability reporting / security advisory for the repository if it is enabled.
-- Otherwise email the maintainer at **nypr3886@protonmail.com** with a description, affected version, reproduction steps and impact.
+- Otherwise email the maintainer at **nypryt@gmail.com** with a description, affected version, reproduction steps and impact.
 
 Include the Tash version (`tash version --json`), operating system/architecture and whether the issue is in Tash itself or in an optional integration (Docker, Tailscale, Go tooling). Never send real Tashnet keys, tokens or personal data; use throwaway keys.
 
