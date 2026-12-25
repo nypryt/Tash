@@ -208,7 +208,7 @@ func addUserPath(dir string) error {
 }
 
 func applyUserEnvironment(plan installPlan, opts options, extraPath string, stdout io.Writer) (string, error) {
-	if err := os.MkdirAll(plan.tashHome, 0o755); err != nil {
+	if err := os.MkdirAll(plan.tashHome, 0o700); err != nil {
 		return "", fmt.Errorf("create TASH_HOME: %w", err)
 	}
 	if err := setUserEnv("TASH_HOME", plan.tashHome, regSZ); err != nil {

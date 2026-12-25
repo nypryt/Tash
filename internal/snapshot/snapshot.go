@@ -33,6 +33,14 @@ type Collector struct {
 	Agent   *tashnet.Controller
 }
 
+// Collector seams let tests simulate missing/disappearing tools and stalls.
+var (
+	collectSys       = sysinfo.Collect
+	collectDocker    = docker.Collect
+	collectTailscale = tailscale.Collect
+	collectTashnet   = tashnet.Collect
+)
+
 func (c *Collector) Collect(ctx context.Context) Snapshot {
 	start := time.Now()
 	if ctx == nil {
@@ -40,6 +48,10 @@ func (c *Collector) Collect(ctx context.Context) Snapshot {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
+
+	// Copy the configuration once so every subsystem in this snapshot sees
+	// the same settings even if the UI applies changes mid-collection.
+	cfg := c.Cfg
 
 	snap := Snapshot{}
 	var wg sync.WaitGroup
@@ -49,7 +61,7 @@ func (c *Collector) Collect(ctx context.Context) Snapshot {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		sys := sysinfo.Collect(ctx)
+		sys := collectSys(ctx)
 		mu.Lock()
 		snap.Sys = sys
 		snap.Warnings = append(snap.Warnings, sys.Warnings...)
@@ -57,30 +69,29 @@ func (c *Collector) Collect(ctx context.Context) Snapshot {
 	}()
 
 	// Docker status is also needed by the catalog for install detection.
-	if c.Cfg.Modules.Docker || c.Cfg.Modules.Catalog {
+	if cfg.Modules.Docker || cfg.Modules.Catalog {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ds := docker.Collect(ctx, 8*time.Second)
+			ds := collectDocker(ctx, 8*time.Second)
 			mu.Lock()
 			snap.Docker = ds
 			mu.Unlock()
 		}()
 	}
 
-	if c.Cfg.Modules.Tailscale || c.Cfg.Modules.Tashnet {
+	if cfg.Modules.Tailscale || cfg.Modules.Tashnet {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			cfg := c.Cfg
-			ts := tailscale.Collect(ctx, &cfg)
+			ts := collectTailscale(ctx, &cfg)
 			mu.Lock()
 			snap.Tailscale = ts
 			mu.Unlock()
 		}()
 	}
 
-	if c.Cfg.Modules.Plugins && c.Plugins != nil {
+	if cfg.Modules.Plugins && c.Plugins != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -94,10 +105,10 @@ func (c *Collector) Collect(ctx context.Context) Snapshot {
 
 	wg.Wait()
 
-	if c.Cfg.Modules.Tashnet {
-		snap.Tashnet = tashnet.Collect(ctx, c.Cfg, snap.Tailscale, c.Agent)
+	if cfg.Modules.Tashnet {
+		snap.Tashnet = collectTashnet(ctx, cfg, snap.Tailscale, c.Agent)
 	} else {
-		snap.Tashnet = tashnet.Status{Port: c.Cfg.Tashnet.Port}
+		snap.Tashnet = tashnet.Status{Port: cfg.Tashnet.Port}
 	}
 
 	snap.At = time.Now()
@@ -127,14 +138,18 @@ func (h *History) Push(s Snapshot) {
 	h.Mem = pushFloat(h.Mem, s.Sys.MemPercent, h.MaxPoints)
 	if h.haveLast && !h.lastAt.IsZero() {
 		if dt := at.Sub(h.lastAt).Seconds(); dt > 0 {
-			rx := float64(s.Sys.NetRx-h.lastRx) / dt
-			tx := float64(s.Sys.NetTx-h.lastTx) / dt
-			if rx < 0 {
-				rx = 0
+			// Interface counters can reset when an adapter reconnects. Treat a
+			// decrease as zero traffic for that interval instead of underflowing
+			// the unsigned subtraction into an enormous spike.
+			var drx, dtx uint64
+			if s.Sys.NetRx > h.lastRx {
+				drx = s.Sys.NetRx - h.lastRx
 			}
-			if tx < 0 {
-				tx = 0
+			if s.Sys.NetTx > h.lastTx {
+				dtx = s.Sys.NetTx - h.lastTx
 			}
+			rx := float64(drx) / dt
+			tx := float64(dtx) / dt
 			h.NetRx = pushFloat(h.NetRx, rx, h.MaxPoints)
 			h.NetTx = pushFloat(h.NetTx, tx, h.MaxPoints)
 		}

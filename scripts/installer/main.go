@@ -94,8 +94,10 @@ Options:
   --version            Print the installer version and exit
   -h, --help           Show this help
 
-Without --accept-terms the installer asks you to type YES before it changes
-anything. The installer is self-contained: Tash, the Terms & Conditions and
+Without --accept-terms the installer asks you to accept the Terms & Conditions
+with a [y/N] prompt; an empty answer or anything other than an affirmative
+response cancels before any change is made. The installer is self-contained:
+Tash, the Terms & Conditions and
 the documentation are embedded, and Tailscale and Go are installed when they
 are missing (best effort) using the platform's package manager or official
 downloads.
@@ -194,8 +196,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "Nypr Studioz  ·  %s\n", repoURL)
 	fmt.Fprintf(stdout, "Target: %s   Install: %s\n", plan.goos+"-"+plan.arch, plan.binDir)
 	fmt.Fprintln(stdout)
-	fmt.Fprintln(stdout, "Tash is free software under the Apache License 2.0, but it comes with a")
-	fmt.Fprintln(stdout, "Terms & Conditions that include a warranty disclaimer and a limitation of")
+	fmt.Fprintln(stdout, "Tash is licensed under the LICENSE.md included with this installer and comes")
+	fmt.Fprintln(stdout, "with Terms & Conditions that include a warranty disclaimer and a limitation of")
 	fmt.Fprintln(stdout, "liability: Nypr Studioz, Opencode and Nypr are not responsible for damage")
 	fmt.Fprintln(stdout, "arising from installing or using Tash.")
 	fmt.Fprintf(stdout, "Read the full text: %s\n", termsURL)
@@ -263,16 +265,30 @@ func acceptTerms(accepted bool, stdin io.Reader, stdout io.Writer) error {
 		fmt.Fprintln(stdout, "Terms accepted (--accept-terms).")
 		return nil
 	}
-	fmt.Fprint(stdout, "Do you accept the Tash Terms & Conditions? Type YES to accept: ")
+	fmt.Fprint(stdout, "Do you accept the Tash Terms & Conditions? [y/N]: ")
 	line, err := bufio.NewReader(stdin).ReadString('\n')
 	if err != nil && strings.TrimSpace(line) == "" {
 		return errTermsDeclined
 	}
-	if !strings.EqualFold(strings.TrimSpace(line), "YES") {
+	if !termsAffirmative(line) {
 		return errTermsDeclined
 	}
 	fmt.Fprintln(stdout, "Terms accepted.")
 	return nil
+}
+
+// termsAffirmative reports whether a prompt answer accepts the Terms. The
+// default is no: blanks, declines and any unrecognized answer cancel.
+func termsAffirmative(answer string) bool {
+	norm := strings.ToLower(strings.Join(strings.Fields(answer), " "))
+	norm = strings.TrimRight(norm, ".!")
+	switch norm {
+	case "y", "ye", "yes", "yep", "yea", "yeah", "yup", "ya",
+		"sure", "ok", "okay", "affirmative",
+		"accept", "accepted", "agree", "agreed", "i agree", "i accept":
+		return true
+	}
+	return false
 }
 
 func expandPath(p, userHome string) string {
@@ -396,7 +412,7 @@ func installFiles(plan installPlan, stdout io.Writer) (string, error) {
 	if err := os.MkdirAll(plan.docsDir, 0o755); err != nil {
 		return "", fmt.Errorf("create docs folder: %w", err)
 	}
-	if err := os.MkdirAll(plan.tashHome, 0o755); err != nil {
+	if err := os.MkdirAll(plan.tashHome, 0o700); err != nil {
 		return "", fmt.Errorf("create TASH_HOME: %w", err)
 	}
 
@@ -404,7 +420,7 @@ func installFiles(plan installPlan, stdout io.Writer) (string, error) {
 	if err := writeFileAtomic(plan.binPath, binData, 0o755); err != nil {
 		return "", fmt.Errorf("install tash binary: %w", err)
 	}
-	for _, doc := range []string{"README.md", "LICENSE", "NOTICE", "TERMS.md"} {
+	for _, doc := range []string{"README.md", "LICENSE.md", "NOTICE", "TERMS.md"} {
 		data, err := payloadFile(doc)
 		if err != nil {
 			return "", err

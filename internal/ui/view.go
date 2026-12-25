@@ -339,6 +339,8 @@ func (a *App) footerHintPairs() []string {
 		return []string{"y", "confirm", "n / esc", "cancel"}
 	case overlayDetail:
 		return []string{"↑↓ j/k", "scroll", "pgup/pgdn", "page", "g/G", "start/end", "esc", "close"}
+	case overlayThemeEditor:
+		return []string{"arrows/hjkl", "hue / saturation", "+/-", "brightness", "tab", "RGB", "enter", "save", "esc", "cancel"}
 	}
 	return a.pageHintPairs()
 }

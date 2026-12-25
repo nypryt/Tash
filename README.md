@@ -20,7 +20,7 @@
 │  ● Tashnet on · 5… │
 │  ● Docker  7/8 up  │ ╭─ ✦ Plugin Widgets ───── 4 widgets ─╮ ╭─ ⌁ Quick Actions ─────────────────╮
 │  ● Plugins 4 acti… │ │ ◆ Weather                     18°C │ │  c  Catalog   d  Docker           │
-│  ● Catalog 30 apps │ │   Partly cloudy · San Francisco    │ │  n  Network   m  Map              │
+│  ● Catalog 42 apps │ │   Partly cloudy · San Francisco    │ │  n  Network   m  Map              │
 │                    │ │ ◆ CI Build                 passing │ │  p  Plugins   s  Settings         │
 │                    │ │   tash/main · 3m 12s               │ │                                   │
 │                    │ ╰────────────────────────────────────╯ ╰───────────────────────────────────╯
@@ -29,34 +29,32 @@
 │                    │ │ ● Container tash-minecraft is Exited (0) 2 hours ago            just now │
 │                    │ │ ● Plugin battery ran in 95 ms                                    25s ago │
 │                    │ │ ● Plugin ci-build ran in 812 ms                                  40s ago │
-│  Tash 1.2.1 © Nyp… │ │ ● Plugin weather ran in 420 ms                                    2m ago │
+│                    │ │ ● Plugin weather ran in 420 ms                                    2m ago │
 ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────╯
  c catalog  ·  d docker  ·  n network  ·  m map  ·  s settings  ·  p plugins  ·  : commands
  ? help
 ```
 
-<<<<<<< HEAD
- > -> Run `tash render --demo --page deck` , or `tash --demo` to explore the live dashboard with simulated data.
-=======
- > -> Run `tash render --demo --page deck`, or `tash --demo` to explore the live dashboard with simulated data.
->>>>>>> 00a5d98 (Release 1.2.1: NAS page, aspect-correct map, configurable clock, nav positions, key bindings and portable installers)
+> Run `tash render --demo --page deck`, or `tash --demo` to explore the live dashboard with simulated data.
 
 ---
 
 ## Highlights
 
-- **Deck**: a customizable first page of live cards: **System** (CPU and memory gauges, disk usage, load, uptime, process count, network rates), **Tailscale**, **Tashnet**, **Docker**, **Plugin Widgets**, **Quick Actions** and **Activity**. Hide, show or reorder cards in Settings.
+- **Deck**: a customizable first page of live cards: **System** (CPU, GPU and memory gauges, disk usage with C: only / D: only / combined / separate modes, load, uptime, process count, sparklines and network rates), **Tailscale**, **Tashnet**, **Docker**, **Plugin Widgets**, **Quick Actions** and **Activity**. The GPU meter sits directly under the CPU meter and degrades gracefully when no supported GPU or tool is present. Hide, show or reorder cards in Settings.
 - **Network**: Tailscale tailnet devices with online state, DERP relay, latency and shared locations; Tashnet agent controls, peer discovery, messages, file drops, key management and ping; start/stop the embedded agent from the TUI.
 - **Docker**: containers, Compose stacks and images with start, stop, restart, live logs, removal and a detail view; stack rows show the Compose file and point to the Catalog for changes; auto-detects the Docker socket/daemon and Compose v2.
-- **Catalog**: 30 curated apps embedded in the binary (28 Docker Compose stacks + 2 native installers), 12 categories, search, detail pages, Compose previews, one-key install/uninstall, port-conflict checks, and **no network fetch for catalog data**.
-- **Map**: an offline, zoomable world map with embedded continent outlines (no tiles, no internet), plotting Tailscale devices and DERP relays. Locations resolve from manual config override → Tailscale shared location → nearest DERP relay. Toggle relays and labels, pan, zoom and inspect points.
-- **Tashnet**: encrypted device-to-device messaging, stats and file drops between devices that share one Tashnet network key, carried over Tailscale (WireGuard) with a derived bearer token, peer discovery, and an embedded authenticated agent.
-- **NAS**: Tashnet's shared storage space. Browse, upload, download, create folders and delete files on the local NAS or on a peer over the encrypted tailnet, with a configurable per-device quota, live folder listing and share enable/disable. It has its own module toggle and can be hidden like any other page.
-- **Plugins**: drop-in scripts or programs in a folder that return widgets as JSON; built-in sample plugin, enable/disable, run-now, auto-refresh, per-plugin config and timeouts.
-- **Settings**: themes, refresh interval, compact mode, Unicode/ASCII symbols, borders, header clock with configurable format and IANA timezone (or system time), navigation bar position (left/right/top/bottom), module visibility including NAS, map options, Tashnet settings, plugin controls, deck card reordering, user-rebindable global and NAS keys, and **Key Bindings**, all written back to `config.json`.
-- **Themes**: `aurora`, `nord`, `gruvbox`, `dracula`, `solarized`, `mono`. Press `t` from any page to cycle; TrueColor output is forced for `tash render` even when piped.
+- **Catalog**: 42 curated apps embedded in the binary (40 Docker Compose stacks + 2 native installers), 14 categories, search, detail pages, Compose previews, one-key install/uninstall, port-conflict checks, and **no network fetch for catalog data**.
+- **Map**: an offline, zoomable world map with embedded continent outlines (no tiles, no internet), plotting Tailscale devices and DERP relays. The projection preserves the world's aspect ratio with letterboxed ocean margins, so zoom 1 shows the whole world correctly. Locations resolve from manual config override → Tailscale shared location → nearest DERP relay. Toggle relays and labels, pan, zoom and inspect points.
+- **Tashnet**: encrypted device-to-device messaging, stats and file drops between devices that share one Tashnet network key, carried over Tailscale (WireGuard) with a derived bearer token, peer discovery, and an embedded authenticated agent with bounded read deadlines and atomic inbox file allocation.
+- **NAS**: Tashnet's shared storage space. Browse, upload, download, create folders and delete files on the local NAS or on a peer over the encrypted tailnet, with a configurable per-device quota, live folder listing and share enable/disable. Uploads are quota-checked under a per-root lock, staged to hidden temporary files and committed atomically; replacement failures preserve the original file, and incomplete usage scans are reported as errors instead of being trusted. It has its own module toggle and can be hidden like any other page.
+- **Plugins**: drop-in scripts or programs in a folder that return widgets as JSON; built-in sample plugin, enable/disable, run-now, auto-refresh, per-plugin config, timeouts and cancel/process-tree cleanup. By default plugins receive a small allowlisted environment plus `TASH_*` and manifest `env` instead of your full host environment; `plugins.inherit_env: true` passes everything through for trusted plugins. Plugins are **not sandboxed** and run with your user privileges.
+- **Settings**: themes and a true-color theme editor, gradient accents, header hostname, footer key hints, Display controls (disk mode C: / D: / combined / separate, GPU meter, sparklines, network rates), refresh interval, compact mode, Unicode/ASCII symbols, borders, header clock with configurable format and IANA timezone (or system time), navigation bar position (left/right/top/bottom), module visibility including NAS, map options, Tashnet settings, privacy mode with per-category blur controls, plugin controls including the restricted-environment toggle, deck card reordering, user-rebindable global and NAS keys, and **Key Bindings**, all written back to `config.json`.
+- **Themes**: six built-in themes (`aurora`, `nord`, `gruvbox`, `dracula`, `solarized`, `mono`) plus your own custom themes. Press `t` any page to cycle; run `:theme editor` (or Settings → Custom theme editor) for the live true-color hue/saturation color wheel, brightness controls and 8-bit RGB channel editing covering all 16.7 million accent colors. Saved themes are exported as JSON into the `themes/` folder, survive config reloads and work with `tash --theme NAME` and `tash render --themes`. TrueColor output is forced for `tash render` even when piped.
+- **Privacy mode**: toggle with `:privacy` or in Settings to blur emails, hostnames, locations, IP addresses, file paths, network names, file names and plugin details across every page, overlay and detail view. A `PRIVATE` badge marks the header while active, and the blur categories are individually customizable.
 - **CLI companion**: `version`, `doctor`, `render` (demo or live), `catalog`, `net`/`tashnet`, `nas`, `plugins`, `config`, `terms` for scripting, automation and diagnostics.
 - **Keyboard-first**: up to nine pages with digit keys `1`–`9`. Page numbers stay contiguous when modules are hidden, so the digits always match what is on screen. Navigation sits in a left/right sidebar or a top/bottom strip; narrow terminals collapse the sidebar into a compact strip. Includes a command palette (`:`), full help (`?`), scrollable detail overlays, prompt and confirm dialogs, wrapped footer hints and toasts. Every frame stays inside the terminal width minus its last column to avoid wrap corruption on Windows Terminal and ConPTY.
+- **Resilient collectors**: Tailscale, Docker and Tashnet are optional. If Tailscale is missing at startup, stopped, half-installed, or uninstalled while Tash is running, Tash never crashes: the Network page, Deck card and overlay report it as unavailable or offline, snapshots keep retrying gracefully, and the rest of the dashboard (Docker, Catalog, Map, Settings and plugins) keeps working.
 - **No emoji**: only monochrome Unicode symbols and box drawing, with a strict ASCII fallback (`--ascii` or `use_unicode: false`).
 
 ## Platform support
@@ -72,36 +70,60 @@ Tash is written in pure Go (no cgo) and compiles to static, dependency-free bina
 
 ## Install
 
-Release assets include a native installer for every supported platform and a **portable archive for all nine targets**. Installers and portable builds both require accepting the embedded **Tash Terms & Conditions** (warranty disclaimer and limitation of liability) before continuing.
+Release assets include a native installer executable for every supported target and a **portable archive for all nine targets**. Installers and portable builds both require accepting the embedded **Tash Terms & Conditions** (warranty disclaimer and limitation of liability) before use; the installers record your acceptance in `config.json`.
 
 ### Windows installer
 
-Download `install.cmd` and `install.ps1` from the release, then run:
+Native Windows installer executables are named `tash_<version>_windows_<arch>_setup.exe` — for 1.2.2:
+
+- `tash_1.2.2_windows_amd64_setup.exe`
+- `tash_1.2.2_windows_arm64_setup.exe`
+- `tash_1.2.2_windows_386_setup.exe`
+
+Run the one for your architecture from PowerShell or cmd:
 
 ```powershell
-.\install.cmd -AcceptTerms
+.\tash_1.2.2_windows_amd64_setup.exe --accept-terms
 ```
 
-Without `-AcceptTerms` the installer asks you to type `YES`; anything else cancels before any change is made. It installs `tash.exe` into `%LOCALAPPDATA%\Programs\Tash`, adds that folder to your user `PATH`, sets the user environment variable `TASH_HOME` to `%APPDATA%\Tash`, records your Terms acceptance in `config.json` (`tash terms --accept`), and installs **Tailscale** and **Go** when they are missing (via winget, with a direct official-download fallback). Options: `-InstallDir PATH`, `-HomeDir PATH`, `-Artifact PATH` (local `.exe`, portable `.zip` or folder), `-SkipTailscale`, `-SkipGo`, `-NoPath`.
+Without `--accept-terms` the installer prints the Terms notice and asks you to type `YES`; empty input, EOF or anything not recognized as affirmative (`y`, `yes`, `yep`, `yea`, `sure`, `accept`, `accepted`, `agree`, `ok`, and similar variants, case-insensitive) cancels before any file, environment variable or PATH change is made. The installer is a self-contained native executable: it embeds `tash.exe`, `README.md`, `LICENSE.md`, `NOTICE` and `TERMS.md`. It installs `tash.exe` and the docs into `%LOCALAPPDATA%\Programs\Tash`, sets the user environment variable `TASH_HOME` to `%APPDATA%\Tash`, adds the install folder to your user `PATH` (and current session), runs the installed binary to record Terms acceptance (`tash terms --accept`) and verifies it with `tash terms --json`, and installs **Tailscale** and **Go** when they are missing (via winget, with official-download fallbacks). A failed optional tool install prints a warning with the download link; the Tash install still succeeds.
+
+Options: `--accept-terms`, `--dir PATH` (install folder), `--home PATH` (folder for `TASH_HOME`), `--skip-tailscale`, `--skip-go`, `--no-tools`, `--no-path`, `--version`, `-h`/`--help`.
 
 ### Linux, macOS and FreeBSD installer
 
-Download `install.sh` or run it from a checkout/release folder:
+Native Unix installer executables are named `tash_<version>_<goos>_<arch>_installer`, for example:
+
+- `tash_1.2.2_linux_amd64_installer`, `tash_1.2.2_linux_arm64_installer`, `tash_1.2.2_linux_armv7_installer`
+- `tash_1.2.2_darwin_amd64_installer`, `tash_1.2.2_darwin_arm64_installer`
+- `tash_1.2.2_freebsd_amd64_installer`
+
+Make it executable if needed and run it:
 
 ```sh
-sh install.sh --accept-terms
+chmod +x ./tash_1.2.2_linux_amd64_installer
+./tash_1.2.2_linux_amd64_installer --accept-terms
 ```
 
-Without `--accept-terms` it asks you to type `yes` before installing anything. It detects the OS and architecture, downloads the matching release binary and verifies it against `SHA256SUMS` (or uses a local `--artifact`), installs `tash` to `~/.local/bin` (`--prefix DIR` changes the prefix), stores the bundled docs under `~/.local/share/tash`, adds `TASH_HOME` and `PATH` to `~/.profile` (plus `~/.bashrc` or `~/.zshrc` as appropriate), records Terms acceptance, and installs **Tailscale** and **Go** when missing using the system package manager or official installers. Options: `--version X.Y.Z`, `--artifact PATH`, `--skip-tailscale`, `--skip-go`, `--no-tools`, `--no-path`. Both installers refuse to continue unless the Terms are accepted and report a warning (with the download link) if a missing optional tool cannot be installed automatically; the Tash install itself still succeeds.
+Without `--accept-terms` the installer asks you to accept the Terms with `[y/N]`; empty input, EOF or anything not recognized as affirmative cancels before making changes. Like the Windows installer, it embeds the Tash binary, docs and Terms and verifies the installed binary's version after copying. It installs:
+
+- `tash` to `~/.local/bin` (change the prefix with `--dir PATH` or `--prefix PATH`),
+- docs to `~/.local/share/tash`,
+- `TASH_HOME` to `~/.config/Tash` on Linux and FreeBSD (honoring `XDG_CONFIG_HOME`) or `~/Library/Application Support/Tash` on macOS, unless `--home PATH` is given,
+- an idempotent profile block delimited by `# >>> tash installer >>>` and `# <<< tash installer <<<` in `~/.profile` (plus `~/.bashrc` or `~/.zshrc` based on `$SHELL`) that exports `TASH_HOME` and adds the install and optional Go bin folders to `PATH`.
+
+It also installs **Tailscale** and **Go** when missing (best effort): Homebrew cask on macOS, the official Tailscale installer script or `pkg` on Linux/FreeBSD, and official Go archives with checksum verification where available. Failures print a warning and download link without failing the Tash installation.
+
+Options: `--accept-terms`, `--dir PATH`, `--prefix PATH` (alias for `--dir`), `--home PATH`, `--skip-tailscale`, `--skip-go`, `--no-tools`, `--no-path`, `--version`, `-h`/`--help`. With `--no-path`, Tash is installed and `TASH_HOME` is exported for the current session only; shell profiles are not edited. With `--no-tools`, Tailscale and Go are not checked or installed.
 
 ### Portable builds
 
-Every target also ships as a self-contained portable archive:
+Every target also ships as a self-contained portable archive that unpacks to `tash-<version>-portable/`:
 
-- Windows: `tash_<version>_windows_<arch>_portable.zip` — extract and run `tash.cmd` (or `tash.exe`).
-- Linux, macOS, FreeBSD: `tash_<version>_<goos>_<arch>_portable.tar.gz` — extract and run `./tash.sh` (or `./tash`).
+- Windows: `tash_<version>_windows_<arch>_portable.zip` — contains `tash.exe`, `tash.cmd`, `README.md`, `LICENSE.md`, `NOTICE` and `TERMS.md`.
+- Linux, macOS, FreeBSD: `tash_<version>_<goos>_<arch>_portable.tar.gz` — contains `tash`, `tash.sh`, `README.md`, `LICENSE.md`, `NOTICE` and `TERMS.md`.
 
-The bundled `tash.cmd` / `tash.sh` launcher sets `TASH_HOME` to `tash-home/` beside the binary, so configuration, plugins, Compose stacks, NAS files and inbox all stay inside the extracted folder. Nothing is written outside it and the folder can be moved or copied. Portable archives include `README.md`, `LICENSE`, `NOTICE`, `TERMS.md` and the platform installer scripts.
+Extract the archive and run `tash.cmd` (or `tash.exe`) on Windows, or `./tash.sh` (or `./tash`) on Unix. The bundled `tash.cmd` / `tash.sh` launcher sets `TASH_HOME` to `tash-home/` beside the binary (the Unix launcher honors an already-set `TASH_HOME`), so configuration, plugins, Compose files, NAS files and inbox stay inside the extracted folder and it can be moved or copied. Portable archives contain only the binary, launcher and documentation — there are no installer scripts inside.
 
 ## Quick start
 
@@ -123,23 +145,31 @@ go build -o tash ./cmd/tash        # Windows: go build -o tash.exe ./cmd/tash
 
 On first launch Tash creates a default `config.json` (see [Configuration](#configuration)) and opens on the Deck. Until `terms_accepted` is true it shows the Terms & Conditions acceptance screen; run `tash terms --accept` (or use the installer) to accept, then press `?` for the full key map, `:` for the command palette, and `q` to quit.
 
-Ready-made cross-platform builds and portable archives live in `scripts/` and the `Makefile`:
+Ready-made cross-platform builds, native installers and portable archives live in `scripts/` and the `Makefile`:
 
 ```sh
-make build          # current platform into ./dist
-make cross          # all 9 targets: Windows (amd64/arm64/386), Linux (amd64/arm64/armv7), macOS (amd64/arm64), FreeBSD (amd64)
+make build          # current platform into ./dist/tash[.exe]
+make cross          # all 9 targets: binaries, installers, portable archives + dist/SHA256SUMS
+make validate       # verify the release artifacts in ./dist
 make test           # go test ./...
+make vet            # go vet ./...
 ```
 
 On Windows without `make`:
 
 ```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Target all
+# PowerShell 7 also works:
 pwsh ./scripts/build.ps1 -Target all
-# Windows PowerShell 5.1 also works:
-powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Target all
 ```
 
-See [Building & releasing](#building--releasing) for version stamping, installers and output names.
+On Unix, or from Git Bash on Windows:
+
+```sh
+bash scripts/build.sh all
+```
+
+See [Building & releasing](#building--releasing) for version stamping, artifact names and validation.
 
 ## Using the dashboard
 
@@ -153,10 +183,10 @@ See [Building & releasing](#building--releasing) for version stamping, installer
 | **Map** | Arrows or `h j k l` pan · `+`/`-` zoom · `a` auto-fit · `g` toggle DERP relays · `L` toggle labels · `n`/`p` next/previous point · `Enter` details |
 | **NAS** | `↑`/`↓` or `j`/`k` move · `Enter`/`→` open folder or download file · `←`/`Backspace` up one folder · `u` upload · `n` new folder · `d` delete (asks first) · `o` open local file · `p` switch local/peer · `e` or `Space` enable/disable · `a` change quota. All NAS keys except `Space` are rebindable |
 | **Plugins** | `↑`/`↓` or `j`/`k` select · `Space`/`e` enable/disable · `o` run now · `n` create sample plugin · `R` reload folder · `Enter` details |
-| **Settings** | `↑`/`↓` or `j`/`k` move · `←`/`→` or `Enter` change/cycle/adjust/run · `Space` toggle · `t` cycle theme · `Esc` back. Includes clock format and timezone (system or IANA), navigation bar position (left/right/top/bottom), module visibility including NAS, and Key Bindings |
+| **Settings** | `↑`/`↓` or `j`/`k` move · `←`/`→` or `Enter` change/cycle/adjust/run · `Space` toggle · `t` cycle theme · `Esc` back. Includes appearance (gradients, header hostname, footer hints), Display (disk mode, GPU meter, sparklines, network rates), clock format and timezone (system or IANA), navigation bar position (left/right/top/bottom), module visibility including NAS, privacy mode and per-category blur controls, plugins, and Key Bindings |
 | **About** | `o` repository · `d` docs · `i` issues |
 
-The **command palette** (`:`) accepts page names (`deck`, `network`, `docker`, `catalog`, `map`, `nas`, `plugins`, `settings`, `about`), actions (`refresh`, `theme`, `agent`, `key`, `help`, `quit`) and plugin commands (`plugin run`, `plugin sample`, `plugin reload`).
+The **command palette** (`:`) accepts page names (`deck`, `network`, `docker`, `catalog`, `map`, `nas`, `plugins`, `settings`, `about`), actions (`refresh`, `theme`, `theme editor`, `themes`, `privacy`, `disk c`, `disk d`, `disk combined`, `disk separate`, `gpu`, `agent`, `key`, `help`, `quit`) and plugin commands (`plugin run`, `plugin sample`, `plugin reload`).
 
 Dashboard flags:
 
@@ -179,7 +209,7 @@ tash terms [--accept] [--json]        Read the Terms & Conditions and acceptance
 tash version [--short] [--json]       Version, commit, build date and platform
 ```
 
-Flags can be placed before or after positional arguments (`tash catalog install jellyfin --yes` and `tash net status --json` both work).
+Flags can be placed before or after positional arguments (`tash catalog install jellyfin --yes` and `tash net status --json` both work). Commands marked as gated (`catalog`, `net`, `nas`, `plugins`) require accepted Terms.
 
 ### `tash render`
 
@@ -198,7 +228,7 @@ Flags: `--demo`, `--page` (with aliases such as `home`, `tailscale`, `containers
 
 ### `tash doctor`
 
-Prints a grouped, read-only report: version/platform, config file and Tashnet key validity (never the key itself), folders, Docker and Tailscale probes, Tashnet agent health, embedded catalog counts and plugin status. Exits non-zero on failures. `--fast` skips Docker/Tailscale/agent probes; `--json` emits machine-readable checks.
+Prints a grouped, read-only report: version/platform, config file and Tashnet key validity (never the key itself), folders, Docker and Tailscale probes, Tashnet agent health, embedded catalog counts and plugin status. A missing Tailscale or Docker installation is reported as unavailable rather than crashing the report or dashboard. Exits non-zero on failures. `--fast` skips Docker/Tailscale/agent probes; `--json` emits machine-readable checks.
 
 ### `tash catalog`
 
@@ -243,7 +273,7 @@ tash nas quota [SIZE] [--json]                                 Show or change th
 tash nas enable | disable [--json]                             Toggle sharing this device's NAS
 ```
 
-All commands accept `--config PATH`. `tash nas` is gated like `catalog`, `net` and `plugins`: accept the Terms with `tash terms --accept` first.
+All commands accept `--config PATH`. `tash nas` is gated like `catalog`, `net` and `plugins`: accept the Terms with `tash terms --accept` first. Quota changes and uploads are serialized per NAS root so concurrent CLI, TUI and agent operations cannot over-commit the allocation.
 
 ### `tash terms`
 
@@ -262,7 +292,7 @@ tash plugins sample
 tash plugins dir
 ```
 
-See [docs/plugins.md](docs/plugins.md) for the manifest schema, input/output JSON and a worked example.
+See [docs/plugins.md](docs/plugins.md) for the manifest schema, environment policy, I/O contract and a worked example.
 
 ### `tash config`
 
@@ -284,17 +314,19 @@ Config lives in the OS user config directory under `Tash/config.json`; set `TASH
 | macOS | `~/Library/Application Support/Tash/` |
 | Linux / WSL / FreeBSD | `~/.config/Tash/` (or `$XDG_CONFIG_HOME/Tash/`) |
 
-Inside the root: `config.json`, `data/` (Docker app data), `stacks/` (generated Compose files), `plugins/`, `inbox/` (Tashnet file drops), `nas/` (shared NAS storage), plus `logs/` and `cache/` helpers.
+Inside the root: `config.json`, `themes/` (custom theme JSON files), `data/` (Docker app data), `stacks/` (generated Compose files), `plugins/`, `inbox/` (Tashnet file drops), `nas/` (shared NAS storage), plus `logs/` and `cache/` helpers.
 
 Highlights of what `config.json` controls (see [docs/config.md](docs/config.md) for every field and default):
 
-- **Appearance:** `theme`, `compact`, `use_unicode`, `show_borders`, `show_clock`, `clock_format` (Go time layout presets) and `clock_timezone` (system local time when empty, or an IANA zone such as `Europe/Stockholm`), `animations`, `refresh_seconds`
+- **Appearance:** `theme` (built-in name or custom theme saved in `themes/`), `compact`, `use_unicode`, `show_borders`, `show_gradient`, `show_host`, `show_footer_hints`, `show_clock`, `clock_format` (Go time layout presets) and `clock_timezone` (system local time when empty, or an IANA zone such as `Europe/Stockholm`), `animations`, `refresh_seconds`
+- **Display:** `display.disk_mode` (`c`, `d`, `combined` or `separate`), `display.show_gpu`, `display.show_sparklines`, `display.show_net_rates`
+- **Privacy:** `privacy.enabled` plus `email`, `hostnames`, `locations`, `ips`, `paths`, `network`, `files` and `plugins` blur toggles (all default on when privacy mode is enabled without a selection)
 - **Navigation & Modules:** `nav.position` (`left`, `right`, `top` or `bottom`); show/hide Docker, Tailscale, Tashnet, Catalog, Plugins, Map and **NAS**; visible page numbers and digit keys stay contiguous; show/hide and reorder the seven Deck cards; `auto_hide_unused`
 - **Key Bindings:** `keymap` rebinds quit (`q`), help (`?`), palette (`:`), refresh (`r`), theme (`t`), previous/next page (`tab`/`shift+tab`) and all NAS actions. NAS quota defaults to `a` so it no longer clashes with quit, and no action has to stay on its default key. Reserved navigation/editing keys and `Ctrl+C` stay fixed.
 - **NAS:** `nas.enabled`, `nas.quota_bytes` (default 10 GiB, clamped 1 MiB–10 TiB) and optional `nas.directory`
 - **Map:** `show_relays`, `show_labels`, `show_grid`, `auto_fit`
 - **Network & Tashnet:** probe timeout, discovery TTL, ping timeout, port, device name, auto-discovery, network key, inbox location
-- **Plugins:** folder override, default timeout, auto-run, `disabled_plugins`, per-plugin `plugin_config`
+- **Plugins:** folder override, default timeout, auto-run, `inherit_env` (default `false`; see [docs/plugins.md](docs/plugins.md) and [docs/config.md](docs/config.md)), `disabled_plugins`, per-plugin `plugin_config`
 - **Locations:** manual overrides keyed by device name / MagicDNS name, resolved before Tailscale shared locations and DERP relays
 - **Terms:** `terms_accepted` / `terms_version`, written by `tash terms --accept` and the installers
 
@@ -305,9 +337,9 @@ Saving is atomic and keeps owner-only permissions where the OS supports it. `tas
 1. Generate a network key once: `tash net key --new` (or press `g` on the Network page). The key looks like `tsk_` + 43 base64url characters (32 random bytes).
 2. Put the same key into every device that should join: on the other device open Settings → **Network key**, press `Enter` and paste it (or set `tashnet.key` in its `config.json`).
 3. Start the agent: the TUI starts it automatically once Tailscale is connected and a key is set (toggle with `a` on Network). For headless use, run `tash net agent`. It binds to your device's Tailscale IP on port `47821` (configurable) and only answers on the encrypted tailnet.
-4. Peers on the same network are discovered automatically; authenticated endpoints exchange stats, messages and files. Requests carry `Authorization: Bearer <SHA-256("tashnet-auth-v1|" + key)>`.
+4. Peers on the same network are discovered automatically; authenticated endpoints exchange stats, messages, files and NAS operations. Requests carry `Authorization: Bearer <SHA-256("tashnet-auth-v1|" + key)>`.
 
-`tash net key` prints a public Network ID (`tn-…`, a truncated hash of the key) so you can compare devices without revealing the secret. Never share the network key itself; anyone who has it can join your Tashnet.
+`tash net key` prints a public Network ID (`tn-…`, a truncated hash of the key) so you can compare devices without revealing the secret. Never share the network key itself; anyone who has it can join your Tashnet. The agent derives its token from the key at startup; rotating the key requires restarting the agent on every device.
 
 ## Plugins in one minute
 
@@ -324,16 +356,19 @@ A plugin is a folder under the plugins directory with a `plugin.json` manifest a
 
 Plain text, a single widget object or an array of widgets are also accepted. `.ps1`, `.sh`, `.py`, `.js`, `.cmd`/`.bat` and native executables are supported. Plugins refresh on their own interval (default 60s), show up as Deck widgets and on the Plugins page, and can be enabled/disabled or run on demand.
 
+Entry paths are resolved with symlinks evaluated and must stay inside the plugin folder; escaped symlinks mark the plugin broken. Plugins run with **your** user privileges and are **never sandboxed**. By default they get a small allowlisted base environment plus `TASH_*` and manifest `env`; set `plugins.inherit_env` to `true` only for trusted plugins that need your full host environment. See [docs/plugins.md](docs/plugins.md) for the complete contract.
+
 ## Building & releasing
 
 ```
 make build                 # current platform -> ./dist/tash[.exe]
-make cross                 # all targets below -> ./dist
+make cross                 # all 9 targets -> ./dist (binaries, installers, portables, SHA256SUMS)
+make validate              # verify ./dist with scripts/validate-release
 make test                  # go test ./...
 make vet                   # go vet ./...
 make fmt                   # go fmt ./...
-make clean                 # remove ./dist ./bin
 make run                   # go run ./cmd/tash --demo
+make clean                 # remove ./dist ./bin
 ```
 
 | Target | GOOS | GOARCH | Extra |
@@ -342,28 +377,57 @@ make run                   # go run ./cmd/tash --demo
 | `windows-arm64` | windows | arm64 | Native ARM64 Windows |
 | `windows-386` | windows | 386 | 32-bit Windows |
 | `linux-amd64` | linux | amd64 | `GOAMD64=v1`, static |
-| `linux-arm64` | linux | arm64 | |
+| `linux-arm64` | linux | arm64 | Static |
 | `linux-armv7` | linux | arm | `GOARM=7` |
 | `darwin-amd64` | darwin | amd64 | Intel macOS; deployment target follows the Go toolchain |
 | `darwin-arm64` | darwin | arm64 | Apple Silicon |
 | `freebsd-amd64` | freebsd | amd64 | Static FreeBSD binary |
 
-All builds use `CGO_ENABLED=0` and `-trimpath -ldflags "-s -w -X …"`. Version metadata is injected into `tash.dev/tash/internal/version`:
+All builds use `CGO_ENABLED=0` and `-trimpath -ldflags "-s -w -X …"`. The single authoritative release version lives in the root `VERSION` file (currently `1.2.2`). `Makefile`, `scripts/build.ps1`, `scripts/build.sh`, `scripts/portable` and `scripts/validate-release` all consume it; `internal/version.Version` is kept in lockstep with `VERSION` and `go test ./internal/version` enforces the match. Builds stamp:
 
 ```
--X tash.dev/tash/internal/version.Version=<version>   # default 1.2.1
+-X tash.dev/tash/internal/version.Version=<version>
 -X tash.dev/tash/internal/version.Commit=<commit>
 -X tash.dev/tash/internal/version.Date=<RFC3339 build date>
 ```
 
-`scripts/build.sh` (bash) and `scripts/build.ps1` (PowerShell) default to version **1.2.1** (override with `VERSION`) and build every target by default, or just the ones you name (for example `scripts/build.sh windows-amd64 darwin-arm64`, or `pwsh ./scripts/build.ps1 -Target windows-amd64,darwin-arm64`). For each target they produce:
+`scripts/build.ps1` (PowerShell) and `scripts/build.sh` (bash) build every target by default, or just the ones you name (`scripts/build.sh windows-amd64 darwin-arm64`, `pwsh ./scripts/build.ps1 -Target windows-amd64,darwin-arm64`). Environment overrides: `VERSION` (or `$env:VERSION`), `COMMIT`, `DATE`, `GO`. For each target they produce:
 
-- `dist/tash_<goos>_<arch>[.exe]` — the standalone binary.
-- `dist/tash_<version>_<goos>_<arch>_portable.zip` (Windows) or `.tar.gz` (Linux, macOS, FreeBSD) — portable archive from `scripts/portable`, containing the binary, the `tash.cmd` or `tash.sh` launcher that pins `TASH_HOME` to `tash-home/`, the platform installer scripts, `README.md`, `LICENSE`, `NOTICE` and `TERMS.md`.
-- `dist/install.ps1`, `dist/install.cmd`, `dist/install.sh` — standalone installers.
-- `dist/SHA256SUMS` — SHA-256 checksums for every binary, archive and installer produced by the run, usable by the installers (`SHA256SUMS` beside a local artifact or downloaded from the release).
+- `dist/tash_<goos>_<arch>[.exe]` — the standalone binary (for example `dist/tash_windows_amd64.exe`, `dist/tash_linux_armv7`, `dist/tash_darwin_arm64`, `dist/tash_freebsd_amd64`).
+- `dist/tash_<version>_windows_<arch>_setup.exe` — the native Windows installer executable embedding that target's binary plus docs and Terms.
+- `dist/tash_<version>_<goos>_<arch>_installer` — the native Linux, macOS or FreeBSD installer executable embedding that target's binary plus docs and Terms.
+- `dist/tash_<version>_<goos>_<arch>_portable.zip` (Windows) or `.tar.gz` (Linux, macOS, FreeBSD) — portable archive containing the binary, the `tash.cmd` or `tash.sh` launcher and `README.md`, `LICENSE.md`, `NOTICE`, `TERMS.md`.
+- `dist/SHA256SUMS` — SHA-256 checksums (`<digest>  <filename>`) for every binary, installer and portable archive produced by the run.
 
-**Versioning:** Tash reports its release version from `internal/version` and `tash version`. Bump the patch component by **+0.0.1** (for example `1.2.1` → `1.2.2`) for small improvements and bug fixes, and bump the minor component by **+0.1** (for example `1.2.x` → `1.3.0`) for a larger batch of changes. `scripts/build.ps1` and `scripts/build.sh` default to `1.2.1` and accept a `VERSION` override for release builds.
+### Release validation
+
+After a full build, verify the complete release automatically:
+
+```sh
+go run ./scripts/validate-release -dist dist
+```
+
+The validator fails (non-zero exit) unless all 27 expected artifacts are present and consistent. It checks:
+
+- exact artifact names for all 9 targets and `SHA256SUMS` completeness, format and hashes, with no unexpected or obsolete script installers;
+- executable headers for each target format (PE, ELF, Mach-O) and Go build metadata (`GOOS`, `GOARCH`, `CGO_ENABLED=0`, `GOARM=7` for `linux-armv7`);
+- embedded release version in binaries and installers, and that each installer embeds its matching binary and all docs (`README.md`, `LICENSE.md`, `NOTICE`, `TERMS.md`);
+- portable archive entries, permissions, launcher contents (`TASH_HOME` pointing to `tash-home`), embedded binary and docs;
+- host-native `--version` output for the matching host binary and installer.
+
+The validator runs as part of the CI release job, and `make validate` is a shortcut locally after `make cross`.
+
+### Versioning
+
+Bump the patch component by **+0.0.1** (for example `1.2.2` → `1.2.3`) for small improvements and bug fixes, and bump the minor component by **+0.1** (for example `1.2.x` → `1.3.0`) for a larger batch of changes. Update `VERSION`, keep `internal/version.Version` in sync, and add a `CHANGELOG.md` entry. Do not hard-code version strings elsewhere; let the build scripts stamp metadata.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on pushes and pull requests:
+
+- `go test ./...` and `go vet ./...` on Ubuntu, Windows and macOS;
+- `go test -race ./...` on Ubuntu (the race detector needs cgo and a C compiler);
+- a full cross-build of all 9 targets via `scripts/build.sh all`, followed by `go run ./scripts/validate-release -dist dist`, on Ubuntu.
 
 ### macOS minimum version
 
@@ -378,7 +442,7 @@ internal/ui/            Bubble Tea app, pages (deck, network, docker, catalog, m
 internal/config/        config schema v2, defaults, validation, migrations, key binding normalization, atomic save
 internal/tashnet/       network keys, auth tokens, agent HTTP server, client, peer discovery, NAS storage/API
 internal/catalog/       embedded catalog.json, compose/*.yaml templates, renderer, Docker installer
-internal/plugins/       plugin discovery, manifest validation, runner, widget parser, sample generator
+internal/plugins/       plugin discovery, manifest validation, runner, env policy, widget parser, sample generator
 internal/docker/        Docker CLI + daemon inspection, containers/stacks/images/logs/actions
 internal/tailscale/     Tailscale CLI inspection, ping, shared locations, DERP relay map
 internal/snapshot/      background collector combining all data sources
@@ -386,31 +450,43 @@ internal/demo/          animated demo snapshot used by --demo and render --demo
 internal/geo/           offline continent polygons, aspect-correct projection, view math, world map renderer
 internal/sysinfo/       CPU, memory, swap, load, disks, network rates (gopsutil)
 internal/platform/      OS-specific paths, shell/open helpers, admin detection, WSL detection
-internal/execx/         safe command execution with timeouts and interactive shell helper
+internal/execx/         bounded command execution with timeouts, output caps and child process-tree termination
 internal/version/       product metadata and ldflags-injected build info
 docs/                   detailed guides (config, catalog, tashnet, plugins)
-scripts/                cross-platform build scripts, installers, portable launchers and archive packer
+scripts/                cross-platform build scripts, native installer sources, portable launchers, archive packer,
+                        release validator (scripts/validate-release)
+.github/workflows/      CI (tests, vet, race, cross-build and release validation)
+VERSION                 authoritative release version consumed by build scripts and validator
+CHANGELOG.md            release history
 ```
 
 ## Testing & quality
 
 ```sh
-go test ./...      # catalog integrity/rendering, Tashnet key+agent round trip, plugins, UI render matrix, CLI helpers
-go vet ./...
-gofmt -l .
+go test ./...                                      # full test suite
+go vet ./...                                       # static checks
+go test -race ./...                                # race detector (requires CGO_ENABLED=1 and a C compiler)
+go run ./scripts/validate-release -dist dist       # verify a built release
 ```
 
-The UI test suite renders every page across wide, narrow and tiny terminals (down to 1×1), all themes, ASCII mode, compact mode and borderless mode, asserting frames never exceed the requested width or height and that key content (branding, copyright, page data) is present. Dedicated regression tests check that no line reaches the terminal's last column (the Catalog/ConPTY wrap-corruption fix), contiguous page numbering after hiding modules, all four navigation positions, wrapped footers, Catalog left/right category cycling, live NAS listings, rebindable keys (including rejecting reserved/duplicate keys), clock format/timezone handling and aspect-correct map rendering. A saved visual check can be produced with `tash render --demo --page <page> --width 120 --height 36`.
+The test suite covers the embedded catalog and rendering, UI render matrices across wide, narrow and tiny terminals (down to 1×1), all themes, ASCII mode, compact mode and borderless mode, keybinding normalization, clock timezone/format handling, aspect-correct map projection, plus targeted subsystem tests for Docker, Tailscale, snapshot collection, platform helpers, the Tashnet agent and client, execx timeouts and process-tree termination, and plugins.
+
+Security and resilience regressions have dedicated tests: plugin symlink containment and environment policy; NAS concurrent quota accounting, atomic replacement failure injection, incomplete-scan error propagation, symlink/path traversal rejection, upload/download cleanup and concurrent uploads; agent read-deadline idle timeouts and slow progressing uploads; inbox file allocation collision retries; Tailscale missing at startup, disappearing before exec and being uninstalled while the dashboard is running; and malformed or timed-out subsystem responses.
+
+A saved visual check can be produced with `tash render --demo --page <page> --width 120 --height 36`.
 
 ## Documentation
 
-- [docs/config.md](docs/config.md): config schema, defaults, environment variables, keybindings
+- [docs/config.md](docs/config.md): config schema, defaults, environment variables, keybindings, validation
 - [docs/catalog.md](docs/catalog.md): embedded catalog, app list, install/uninstall flow, adding apps
-- [docs/tashnet.md](docs/tashnet.md): network keys, protocol, endpoints, security model, CLI
-- [docs/plugins.md](docs/plugins.md): plugin manifests, I/O contract, examples, troubleshooting
+- [docs/tashnet.md](docs/tashnet.md): network keys, protocol, endpoints, timeouts, NAS, security model, CLI
+- [docs/plugins.md](docs/plugins.md): plugin manifests, environment policy, I/O contract, examples, security notes
+- [CONTRIBUTING.md](CONTRIBUTING.md): development setup, tests, coding and commit conventions, release checklist
+- [SECURITY.md](SECURITY.md): reporting vulnerabilities, security model and hardening notes
+- [CHANGELOG.md](CHANGELOG.md): release history
 
 ## License & copyright
 
-Copyright © 2026 Tash Project. All rights reserved.
+Copyright © 2026 Nypr Studioz. All rights reserved.
 
-Tash is released under the [PolyFoam Non-Commercial License](LICENSE.md). It is built with Go and open-source packages including Bubble Tea, Lip Gloss, gopsutil, go-runewidth, termenv and x/ansi; their licenses and trademarks belong to their respective authors.
+Tash is released under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). It is built with Go and open-source packages including Bubble Tea, Lip Gloss, gopsutil, go-runewidth, termenv and x/ansi; their licenses and trademarks belong to their respective authors. Use is also subject to the embedded Tash Terms & Conditions (`TERMS.md`).

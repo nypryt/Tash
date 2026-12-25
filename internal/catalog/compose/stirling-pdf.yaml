@@ -1,0 +1,21 @@
+name: tash-stirling-pdf
+services:
+  stirling-pdf:
+    image: stirlingtools/stirling-pdf:latest
+    container_name: tash-stirling-pdf
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=stirling-pdf"
+    ports:
+      - "{{web}}:8080"
+    environment:
+      - "TZ={{tz}}"
+      - "DOCKER_ENABLE_SECURITY=false"
+      - "INSTALL_BOOK_AND_ADVANCED_HTML_OPS=false"
+    volumes:
+      - "{{data}}/trainingData:/usr/share/tessdata"
+      - "{{data}}/configs:/configs"
+      - "{{data}}/customFiles:/customFiles"
+      - "{{data}}/logs:/logs"
+      - "{{data}}/pipeline:/pipeline"

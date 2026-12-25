@@ -1,0 +1,48 @@
+name: tash-photoprism
+services:
+  photoprism:
+    image: photoprism/photoprism:latest
+    container_name: tash-photoprism
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    labels:
+      - "tash.managed=true"
+      - "tash.app=photoprism"
+    ports:
+      - "{{web}}:2342"
+    environment:
+      - "TZ={{tz}}"
+      - "PHOTOPRISM_ADMIN_USER=admin"
+      - "PHOTOPRISM_ADMIN_PASSWORD=changeme"
+      - "PHOTOPRISM_SITE_URL=http://localhost:{{web}}/"
+      - "PHOTOPRISM_DATABASE_DRIVER=mysql"
+      - "PHOTOPRISM_DATABASE_SERVER=db:3306"
+      - "PHOTOPRISM_DATABASE_NAME=photoprism"
+      - "PHOTOPRISM_DATABASE_USER=photoprism"
+      - "PHOTOPRISM_DATABASE_PASSWORD=tashphotoprism"
+    working_dir: "/photoprism"
+    volumes:
+      - "{{data}}/storage:/photoprism/storage"
+      - "{{data}}/originals:/photoprism/originals"
+      - "{{data}}/import:/photoprism/import"
+  db:
+    image: mariadb:11
+    container_name: tash-photoprism-db
+    restart: unless-stopped
+    command: --transaction-isolation=READ-COMMITTED --binlog-format=ROW
+    environment:
+      - "MARIADB_AUTO_UPGRADE=1"
+      - "MARIADB_INITDB_SKIP_TZINFO=1"
+      - "MARIADB_DATABASE=photoprism"
+      - "MARIADB_USER=photoprism"
+      - "MARIADB_PASSWORD=tashphotoprism"
+      - "MARIADB_ROOT_PASSWORD=tashphotoprism-root"
+    volumes:
+      - "{{data}}/db:/var/lib/mysql"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 15

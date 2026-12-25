@@ -14,6 +14,14 @@ import (
 	"tash.dev/tash/internal/platform"
 )
 
+// Seams used by tests to simulate Docker CLI failures, timeouts, malformed
+// output and missing binaries without depending on Docker being installed.
+var (
+	findBinary  = FindBinary
+	runCommand  = execx.Run
+	whichBinary = platform.Which
+)
+
 type Container struct {
 	ID      string            `json:"id"`
 	Name    string            `json:"name"`
@@ -118,10 +126,10 @@ func FindBinary() string {
 // ComposeCommand detects a Compose v2 plugin or standalone docker-compose.
 func ComposeCommand(ctx context.Context, dockerBin string) (bin string, prefix []string, version string, mode string, ok bool) {
 	if dockerBin == "" {
-		dockerBin = FindBinary()
+		dockerBin = findBinary()
 	}
 	if dockerBin != "" {
-		res := execx.Run(ctx, 3*time.Second, dockerBin, "compose", "version", "--short")
+		res := runCommand(ctx, 3*time.Second, dockerBin, "compose", "version", "--short")
 		if res.OK() {
 			v := strings.TrimSpace(res.Stdout)
 			if v == "" {
@@ -130,8 +138,8 @@ func ComposeCommand(ctx context.Context, dockerBin string) (bin string, prefix [
 			return dockerBin, []string{"compose"}, v, "plugin", true
 		}
 	}
-	if alt := platform.Which("docker-compose", "/usr/local/bin/docker-compose", "/usr/bin/docker-compose"); alt != "" {
-		res := execx.Run(ctx, 3*time.Second, alt, "version", "--short")
+	if alt := whichBinary("docker-compose", "/usr/local/bin/docker-compose", "/usr/bin/docker-compose"); alt != "" {
+		res := runCommand(ctx, 3*time.Second, alt, "version", "--short")
 		if res.OK() {
 			return alt, nil, strings.TrimSpace(res.Stdout), "standalone", true
 		}
@@ -148,13 +156,13 @@ func Collect(ctx context.Context, timeout time.Duration) Status {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	bin := FindBinary()
+	bin := findBinary()
 	st := Status{Binary: bin, Installed: bin != ""}
 	if bin == "" {
 		st.Err = "docker is not installed"
 		return st
 	}
-	ver := execx.Run(ctx, 3*time.Second, bin, "version", "--format", "{{.Server.Version}}")
+	ver := runCommand(ctx, 3*time.Second, bin, "version", "--format", "{{.Server.Version}}")
 	if !ver.OK() {
 		st.Err = ver.Summary()
 		return st
@@ -175,15 +183,15 @@ func Collect(ctx context.Context, timeout time.Duration) Status {
 	wg.Add(4)
 	go func() {
 		defer wg.Done()
-		psRes = execx.Run(ctx, 4*time.Second, bin, "ps", "-a", "--format", "{{json .}}")
+		psRes = runCommand(ctx, 4*time.Second, bin, "ps", "-a", "--format", "{{json .}}")
 	}()
 	go func() {
 		defer wg.Done()
-		imgRes = execx.Run(ctx, 4*time.Second, bin, "images", "--format", "{{json .}}")
+		imgRes = runCommand(ctx, 4*time.Second, bin, "images", "--format", "{{json .}}")
 	}()
 	go func() {
 		defer wg.Done()
-		ctxRes = execx.Run(ctx, 2*time.Second, bin, "context", "show")
+		ctxRes = runCommand(ctx, 2*time.Second, bin, "context", "show")
 	}()
 	go func() {
 		defer wg.Done()
@@ -202,7 +210,7 @@ func Collect(ctx context.Context, timeout time.Duration) Status {
 		st.Images = parseImages(imgRes.Stdout)
 	}
 	if composeOK {
-		res := execx.Run(ctx, 4*time.Second, composeBin, append(composePrefix, "ls", "--format", "json")...)
+		res := runCommand(ctx, 4*time.Second, composeBin, append(composePrefix, "ls", "--format", "json")...)
 		if res.OK() {
 			st.Stacks = parseStacks(res.Stdout)
 		}
@@ -366,32 +374,32 @@ func deriveStacks(containers []Container) []Stack {
 }
 
 func action(ctx context.Context, bin string, timeout time.Duration, args ...string) execx.Result {
-	return execx.Run(ctx, timeout, bin, args...)
+	return runCommand(ctx, timeout, bin, args...)
 }
 
 func Start(ctx context.Context, id string) execx.Result {
-	return action(ctx, FindBinary(), 60*time.Second, "start", id)
+	return action(ctx, findBinary(), 60*time.Second, "start", id)
 }
 
 func Stop(ctx context.Context, id string) execx.Result {
-	return action(ctx, FindBinary(), 45*time.Second, "stop", id)
+	return action(ctx, findBinary(), 45*time.Second, "stop", id)
 }
 
 func Restart(ctx context.Context, id string) execx.Result {
-	return action(ctx, FindBinary(), 60*time.Second, "restart", id)
+	return action(ctx, findBinary(), 60*time.Second, "restart", id)
 }
 
 func Remove(ctx context.Context, id string) execx.Result {
-	return action(ctx, FindBinary(), 45*time.Second, "rm", "-f", id)
+	return action(ctx, findBinary(), 45*time.Second, "rm", "-f", id)
 }
 
 func RemoveImage(ctx context.Context, id string) execx.Result {
-	return action(ctx, FindBinary(), 60*time.Second, "rmi", id)
+	return action(ctx, findBinary(), 60*time.Second, "rmi", id)
 }
 
 func Logs(ctx context.Context, id string, lines int) execx.Result {
 	if lines <= 0 {
 		lines = 250
 	}
-	return action(ctx, FindBinary(), 12*time.Second, "logs", "--tail", fmt.Sprintf("%d", lines), id)
+	return action(ctx, findBinary(), 12*time.Second, "logs", "--tail", fmt.Sprintf("%d", lines), id)
 }

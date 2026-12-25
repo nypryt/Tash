@@ -16,7 +16,19 @@ $ErrorActionPreference = "Stop"
 Set-Location (Split-Path -Parent $PSScriptRoot)
 
 $Go = if ($env:GO) { $env:GO } else { "go" }
-$Version = if ($env:VERSION) { $env:VERSION } else { "1.2.1" }
+$Version = $env:VERSION
+if (-not $Version) {
+    $versionFile = Join-Path (Get-Location) "VERSION"
+    if (-not (Test-Path -LiteralPath $versionFile -PathType Leaf)) {
+        [Console]::Error.WriteLine("build.ps1: VERSION file not found at $versionFile")
+        exit 2
+    }
+    $Version = (Get-Content -Raw -LiteralPath $versionFile).Trim()
+}
+if (-not $Version) {
+    [Console]::Error.WriteLine("build.ps1: VERSION is empty")
+    exit 2
+}
 $Commit = $env:COMMIT
 if (-not $Commit) {
     try {
@@ -144,7 +156,7 @@ try {
             New-Item -ItemType Directory -Force -Path $payload | Out-Null
             $payloadBin = if ($goos -eq "windows") { "tash.exe" } else { "tash" }
             Copy-Item -LiteralPath (Join-Path $repoRoot $out) -Destination (Join-Path $payload $payloadBin) -Force
-            foreach ($doc in @("README.md", "LICENSE", "NOTICE", "TERMS.md")) {
+            foreach ($doc in @("README.md", "LICENSE.md", "NOTICE", "TERMS.md")) {
                 $docSrc = Join-Path $repoRoot $doc
                 if (Test-Path -LiteralPath $docSrc) {
                     Copy-Item -LiteralPath $docSrc -Destination (Join-Path $payload $doc) -Force

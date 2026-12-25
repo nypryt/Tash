@@ -18,6 +18,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	tashversion "tash.dev/tash/internal/version"
 )
 
 type entry struct {
@@ -27,12 +29,12 @@ type entry struct {
 }
 
 func main() {
-	version := flag.String("version", "1.2.1", "release version")
+	version := flag.String("version", tashversion.Version, "release version (defaults to internal/version)")
 	goos := flag.String("os", "", "target GOOS: windows, linux, darwin or freebsd")
 	arch := flag.String("arch", "", "target architecture label, for example amd64 or armv7")
 	binary := flag.String("binary", "", "path to the built tash binary")
 	outDir := flag.String("out", "dist", "output directory")
-	docsDir := flag.String("docs", ".", "directory containing README.md, LICENSE, NOTICE and TERMS.md")
+	docsDir := flag.String("docs", ".", "directory containing README.md, LICENSE.md, NOTICE and TERMS.md")
 	scriptsDir := flag.String("scripts", "scripts", "directory containing the portable launcher scripts")
 	flag.Parse()
 
@@ -54,7 +56,7 @@ func main() {
 	}
 
 	entries := []entry{{name: binName, src: *binary, mode: 0o755}}
-	for _, doc := range []string{"README.md", "LICENSE", "NOTICE", "TERMS.md"} {
+	for _, doc := range []string{"README.md", "LICENSE.md", "NOTICE", "TERMS.md"} {
 		p := filepath.Join(*docsDir, doc)
 		if fileExists(p) {
 			entries = append(entries, entry{name: doc, src: p, mode: 0o644})

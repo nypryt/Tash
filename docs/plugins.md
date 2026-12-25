@@ -54,9 +54,9 @@ Folder names are only cosmetic; the plugin's identity is the `id` inside `plugin
 | `args` | array | no | `[]` | Extra arguments appended to the interpreter command. |
 | `interval` | number | no | `60` | Seconds between automatic runs, clamped to **5–86400**. |
 | `timeout` | number | no | `plugins.timeout_seconds` (15) | Seconds per run, clamped to **1–120**. |
-| `env` | object | no | `{}` | Extra environment variables for the process. |
+| `env` | object | no | `{}` | Extra literal environment variables for the process. Applied after Tash's `TASH_*` variables and wins on name collisions. |
 
-Validation is strict: a plugin with a bad ID, a missing entry, or an entry outside its folder is listed as **broken** with the reason, and is never executed.
+Validation is strict: a plugin with a bad ID, a missing entry, or an entry outside its folder is listed as **broken** with the reason, and is never executed. Entry paths are resolved with all symlinks evaluated; an escaping symlink is rejected. See [Security notes](#security-notes) and the host environment policy under [Environment](#environment).
 
 ## Entry types
 
@@ -77,7 +77,7 @@ Tash runs the process with the plugin folder as the working directory. Interpret
 
 ### Environment
 
-Every plugin receives:
+Every plugin receives these variables:
 
 | Variable | Value |
 | --- | --- |
@@ -88,7 +88,16 @@ Every plugin receives:
 | `TASH_ARCH` | `amd64`, `arm64`, `386`, … |
 | `TASH_VERSION` | The running Tash version. |
 
-Manifest `env` entries are added after these. They are literal strings; Tash does not expand variables in them.
+Manifest `env` entries are added after these. They are literal strings; Tash does not expand variables in them, and they override any inherited or `TASH_*` variable with the same name.
+
+#### Host environment policy (`plugins.inherit_env`)
+
+Whether the rest of Tash's host environment is passed to the child is controlled by the global `plugins.inherit_env` setting in `config.json` (default **`false`**):
+
+- **`false` (default, restricted):** the child starts from a small allowlisted base environment on the host, then `TASH_*` variables, then manifest `env`. Nothing else from the host environment is passed, so host credentials, cloud tokens, CI secrets and unrelated variables do not leak into plugins by accident. The allowlist keeps ordinary interpreters and toolchains working: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TMP`, `TEMP`, `TZ`, `LANG`, `LC_ALL`, plus Windows basics such as `SystemRoot`, `windir`, `ComSpec`, `PATHEXT`, `USERPROFILE`, `HOMEDRIVE`, `HOMEPATH`, `APPDATA`, `LOCALAPPDATA`, `ProgramFiles`, `ProgramFiles(x86)`, `ProgramData`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE` and `OS`.
+- **`true` (inherit host environment):** the child inherits Tash's complete host environment, with the `TASH_*` variables and manifest `env` appended. Use this only for plugins you trust that genuinely need host environment variables (for example an existing tool's credentials).
+
+This setting changes only which environment variables are passed to the child; it is **not** a sandbox. In both modes a plugin runs as your user and can still read files, environment-adjacent secrets such as `config.json` (including `tashnet.key`), and anything else your account can access. The restricted default limits accidental leakage through the environment, not a malicious plugin. See [Security notes](#security-notes).
 
 ### Input (stdin)
 
@@ -101,7 +110,7 @@ Tash writes one JSON object to stdin and closes it:
   "hostname": "atlas",
   "os": "windows",
   "arch": "amd64",
-  "tash_version": "1.2.1",
+  "tash_version": "1.2.2",
   "time": "2026-01-02T15:04:05.1234567Z",
   "config": {
     "paths": ["C:\\", "D:\\"],
@@ -350,4 +359,8 @@ Exit codes: `0` success, `1` runtime failure, `2` usage error.
 
 ## Security notes
 
-Plugins are ordinary programs and run with **your** user privileges. There is no sandbox, permission prompt or resource limit beyond the timeout and output caps. Only install plugins you trust, and review scripts before enabling them. The manifest cannot point outside its folder, but the script itself can read and write anything your account can. Store secrets in `plugin_config` only if you are comfortable with them living in `config.json`; prefer the OS keychain or environment variables for high-value credentials.
+Plugins are ordinary programs and run with **your** user privileges. There is **no sandbox**, permission prompt, filesystem jail, network restriction or resource limit beyond the timeout and output caps. Only install plugins you trust, and review scripts before enabling them. Prefer the default `plugins.inherit_env: false` so host credentials in environment variables are not exposed; set `inherit_env: true` only when a trusted plugin needs them. Store secrets in `plugin_config` only if you are comfortable with them living in `config.json`; prefer the OS keychain or environment variables for high-value credentials.
+
+Entry validation resolves symlinks: `resolveEntry` resolves the plugin folder and the manifest entry with `filepath.EvalSymlinks`, requires the resolved path to remain inside the resolved plugin folder, and requires a regular file. A symlink that points outside the plugin folder (whether a file or a directory component) marks the plugin broken and it is never executed. A symlink whose target stays inside the plugin folder is allowed. Validation happens when the plugin is loaded; the script itself still executes with your full account privileges and can modify files in its own folder or anywhere else you can write, so treat plugin folders as code you trust.
+
+When a plugin run times out or is cancelled, Tash terminates the child process and, where the platform supports it, its child processes (the process group on Unix, `taskkill /PID <pid> /T /F` with a direct kill fallback on Windows). This is cleanup for runaway scripts, not containment: a plugin can start detached processes or open network connections regardless, because it has your user privileges.

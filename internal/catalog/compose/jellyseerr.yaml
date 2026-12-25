@@ -1,0 +1,15 @@
+name: tash-jellyseerr
+services:
+  jellyseerr:
+    image: fallenbagel/jellyseerr:latest
+    container_name: tash-jellyseerr
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=jellyseerr"
+    ports:
+      - "{{web}}:5055"
+    environment:
+      - "TZ={{tz}}"
+    volumes:
+      - "{{data}}/config:/app/config"

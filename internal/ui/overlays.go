@@ -27,6 +27,8 @@ func (a *App) overlayBoxLines(mainW, mainH int) []string {
 		return a.confirmBoxLines(mainW, mainH)
 	case overlayDetail:
 		return a.detailBoxLines(mainW, mainH)
+	case overlayThemeEditor:
+		return a.themeEditorBoxLines(mainW, mainH)
 	}
 	return nil
 }
@@ -233,7 +235,7 @@ func (a *App) openHelp() {
 	key("1 … 9", "Jump to the visible page with that number (numbers stay contiguous when modules are hidden)")
 	key(a.cfg.Key("nav_next")+" / "+a.cfg.Key("nav_prev"), "Cycle through visible pages")
 	key(a.cfg.Key("refresh"), "Refresh every collector right now")
-	key(a.cfg.Key("theme"), "Cycle color themes (aurora, nord, gruvbox, dracula, solarized, mono)")
+	key(a.cfg.Key("theme"), "Cycle built-in and custom color themes")
 	key(a.cfg.Key("palette"), "Open the command palette")
 	key(a.cfg.Key("help"), "Open this help")
 	key(a.cfg.Key("quit")+" / Ctrl+C", "Quit Tash")
@@ -311,17 +313,28 @@ func (a *App) openHelp() {
 	key("Enter", "Plugin details and recent output")
 	blank()
 
-	section("SETTINGS")
+	section("SETTINGS & CUSTOMIZATION")
 	key("↑ / ↓ or j / k", "Move between settings")
 	key("← / → or enter", "Change a value: toggle, cycle themes, adjust numbers, run actions")
 	key("Space", "Toggle a setting")
+	para("Settings cover themes plus the true-color theme editor, compact layout, borders, gradients, header hostname and footer hints. The Display section changes the Deck's disk view (C: only, D: only, both combined, both separate) and toggles the GPU meter, sparklines and network rates. Privacy mode blurs sensitive fields per category, and Plugins exposes the restricted-environment toggle.")
+	para("Theme Editor: run :theme editor or choose Custom theme editor in Settings. Arrows / h j k l move hue and saturation on the color wheel, - / + adjust brightness, Tab switches to 8-bit RGB channel editing (every one of the 16.7M accents is reachable), Enter names and exports the theme to the themes folder as JSON, and Esc cancels.")
+	blank()
+
+	section("PRIVACY MODE")
+	para("Privacy mode masks sensitive values across every page, overlay and detail view and shows a PRIVATE badge in the header. Run :privacy to toggle it quickly, or choose which categories to blur in Settings: emails, hostnames, locations, IP addresses, file paths, network names, file names and plugin details.")
 	blank()
 
 	section("FILES & CUSTOMIZATION")
 	para("Config: " + a.configPathForHelp())
 	para("Data / Compose stacks: " + a.cfg.DataDir() + "  ·  " + a.cfg.StacksDir())
 	para("Plugins: " + a.cfg.PluginDir() + "  ·  Inbox: " + a.cfg.InboxDir() + "  ·  NAS: " + a.cfg.NASDir())
-	para("Themes: " + strings.Join(config.Themes, ", ") + ". Toggle Unicode or borders for older terminals. Config is JSON and can be edited by hand.")
+	themesLine := "Themes: " + strings.Join(ThemeNames(), ", ") + " (built-in and custom)."
+	if dir, err := config.ThemesDir(); err == nil {
+		themesLine += " Themes folder: " + dir + "."
+	}
+	para(themesLine)
+	para("Toggle Unicode or borders for older terminals. Config is JSON and can be edited by hand.")
 	blank()
 
 	section("ABOUT TASH")

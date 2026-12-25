@@ -5,7 +5,9 @@ package tailscale
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"regexp"
 	"sort"
 	"strconv"
@@ -82,12 +84,13 @@ func (s Status) StateLabel() string {
 	if !s.Installed {
 		return "Not installed"
 	}
-	if s.Err != "" && !s.Running {
+	if s.Running {
+		return "Connected"
+	}
+	if s.Err != "" {
 		return "Offline"
 	}
 	switch s.BackendState {
-	case "Running":
-		return "Connected"
 	case "Stopped":
 		return "Stopped"
 	case "NeedsLogin":
@@ -96,7 +99,7 @@ func (s Status) StateLabel() string {
 		return "Starting"
 	case "NoState":
 		return "Unknown"
-	case "":
+	case "Running", "":
 		return "Offline"
 	default:
 		return s.BackendState
@@ -119,26 +122,35 @@ func (s Status) SelfIP() string {
 }
 
 func (s Status) ByHost(host string) (Device, bool) {
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	for _, d := range s.Devices {
-		if strings.ToLower(strings.TrimSuffix(d.Host, ".")) == host ||
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if host == "" {
+		return Device{}, false
+	}
+	match := func(d Device) bool {
+		return strings.ToLower(strings.TrimSuffix(d.Host, ".")) == host ||
 			strings.ToLower(strings.TrimSuffix(d.DNS, ".")) == host ||
-			strings.ToLower(strings.TrimSuffix(shortDNS(d.DNS), ".")) == host {
+			strings.ToLower(strings.TrimSuffix(shortDNS(d.DNS), ".")) == host
+	}
+	for _, d := range s.Devices {
+		if match(d) {
 			return d, true
 		}
 	}
-	if s.Self != nil {
-		sh := strings.ToLower(strings.TrimSuffix(s.Self.Host, "."))
-		sd := strings.ToLower(strings.TrimSuffix(s.Self.DNS, "."))
-		if sh == host || sd == host {
-			return *s.Self, true
-		}
+	if s.Self != nil && match(*s.Self) {
+		return *s.Self, true
 	}
 	return Device{}, false
 }
 
-// FindBinary locates the Tailscale CLI across supported platforms.
-func FindBinary() string {
+// findBinaryDefault looks up the Tailscale CLI across supported platforms.
+// findBinary and runExec are seams used by tests to simulate a missing or
+// disappearing binary and stalled/failing commands without a real tailnet.
+var (
+	findBinary = findBinaryDefault
+	runExec    = execx.Run
+)
+
+func findBinaryDefault() string {
 	candidates := []string{"tailscale"}
 	switch platform.Current() {
 	case "windows":
@@ -160,17 +172,38 @@ func FindBinary() string {
 	return platform.Which(candidates...)
 }
 
+// FindBinary locates the Tailscale CLI across supported platforms.
+func FindBinary() string { return findBinary() }
+
+func normalizeCtx(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
+
+func relayCode(s string) string {
+	return strings.ToLower(strings.TrimSpace(s))
+}
+
 // Collect runs `tailscale status --json` and enriches it with DERP locations
 // and user overrides.
 func Collect(ctx context.Context, cfg *config.Config) Status {
-	bin := FindBinary()
+	ctx = normalizeCtx(ctx)
+	bin := findBinary()
 	st := Status{Binary: bin, Installed: bin != ""}
 	if bin == "" {
 		st.Err = "tailscale is not installed"
 		return st
 	}
-	res := execx.Run(ctx, 5*time.Second, bin, "status", "--json")
+	res := runExec(ctx, 5*time.Second, bin, "status", "--json")
 	if !res.OK() {
+		// The binary can be removed between discovery and execution (for
+		// example during an uninstall or upgrade). Never keep reporting a
+		// stale "installed" state if it is gone now.
+		if findBinary() == "" {
+			return Status{Err: "tailscale is not installed"}
+		}
 		st.Err = res.Summary()
 		st.BackendState = guessState(res.Output())
 		return st
@@ -183,25 +216,40 @@ func Collect(ctx context.Context, cfg *config.Config) Status {
 	st.Version = raw.Version
 	st.BackendState = raw.BackendState
 	st.Running = raw.BackendState == "Running"
-	st.Tailnet = raw.CurrentTailnet.Name
+	// CurrentTailnet is null whenever Tailscale is stopped or signed out, so
+	// every nested field must be guarded before dereferencing.
+	if raw.CurrentTailnet != nil {
+		st.Tailnet = strings.TrimSuffix(strings.TrimSpace(raw.CurrentTailnet.Name), ".")
+		if st.Tailnet == "" {
+			st.Tailnet = strings.TrimSuffix(strings.TrimSpace(raw.CurrentTailnet.MagicDNSSuffix), ".")
+		}
+	}
 	if st.Tailnet == "" {
-		st.Tailnet = strings.TrimSuffix(raw.MagicDNSSuffix, ".")
+		st.Tailnet = strings.TrimSuffix(strings.TrimSpace(raw.MagicDNSSuffix), ".")
 	}
 	if st.Tailnet == "" {
 		st.Tailnet = "tailnet"
 	}
 	st.MagicDNS = raw.MagicDNSSuffix
+	if st.MagicDNS == "" && raw.CurrentTailnet != nil {
+		st.MagicDNS = raw.CurrentTailnet.MagicDNSSuffix
+	}
 	st.Health = raw.Health
 
 	derp := loadDerp(ctx, bin)
 	relayByCode := map[string]Relay{}
 	used := map[string]bool{}
-	if raw.Self != nil && raw.Self.Relay != "" {
-		used[strings.ToLower(raw.Self.Relay)] = true
+	if raw.Self != nil {
+		if code := relayCode(raw.Self.Relay); code != "" {
+			used[code] = true
+		}
 	}
 	for _, p := range raw.Peer {
-		if p.Relay != "" {
-			used[strings.ToLower(p.Relay)] = true
+		if p == nil {
+			continue
+		}
+		if code := relayCode(p.Relay); code != "" {
+			used[code] = true
 		}
 	}
 	for code := range used {
@@ -238,7 +286,7 @@ func Collect(ctx context.Context, cfg *config.Config) Status {
 			Self:           self,
 			ExitNode:       p.ExitNode,
 			ExitNodeOption: p.ExitNodeOption,
-			Relay:          strings.ToLower(p.Relay),
+			Relay:          relayCode(p.Relay),
 			RxBytes:        p.RxBytes,
 			TxBytes:        p.TxBytes,
 			Tags:           append([]string{}, p.Tags...),
@@ -374,6 +422,15 @@ func (l *rawLocation) toGeo() (geo.Location, bool) {
 }
 
 func parseStatus(s string) (*rawStatus, error) {
+	s = strings.TrimSpace(strings.TrimPrefix(s, "\ufeff"))
+	if s == "" {
+		return nil, errors.New("empty status output")
+	}
+	// json.Unmarshal silently accepts a bare null and leaves a zero value,
+	// which would otherwise masquerade as a valid empty tailnet.
+	if s == "null" {
+		return nil, errors.New("empty status document")
+	}
 	var raw rawStatus
 	if err := json.Unmarshal([]byte(s), &raw); err != nil {
 		return nil, err
@@ -392,11 +449,15 @@ func shortDNS(dns string) string {
 func guessState(out string) string {
 	l := strings.ToLower(out)
 	switch {
-	case strings.Contains(l, "logged out"), strings.Contains(l, "needs login"):
+	case strings.Contains(l, "logged out"), strings.Contains(l, "needs login"), strings.Contains(l, "not logged in"):
 		return "NeedsLogin"
 	case strings.Contains(l, "stopped"):
 		return "Stopped"
-	case strings.Contains(l, "not running"):
+	case strings.Contains(l, "not running"),
+		strings.Contains(l, "isn't running"),
+		strings.Contains(l, "doesn't appear to be running"),
+		strings.Contains(l, "failed to connect to local tailscaled"),
+		strings.Contains(l, "tailscaled"):
 		return "Stopped"
 	default:
 		return "Offline"
@@ -420,6 +481,7 @@ var (
 // loadDerp fetches relay coordinates from `tailscale debug derp-map`, falling
 // back to a built-in table. Results are cached for ten minutes.
 func loadDerp(ctx context.Context, bin string) map[string]derpRegion {
+	ctx = normalizeCtx(ctx)
 	derpMu.Lock()
 	if derpCache != nil && time.Since(derpAt) < 10*time.Minute && derpBin == bin {
 		c := derpCache
@@ -429,7 +491,7 @@ func loadDerp(ctx context.Context, bin string) map[string]derpRegion {
 	derpMu.Unlock()
 
 	merged := builtinDerp()
-	res := execx.Run(ctx, 5*time.Second, bin, "debug", "derp-map")
+	res := runExec(ctx, 5*time.Second, bin, "debug", "derp-map")
 	if res.OK() {
 		var raw struct {
 			Regions map[string]struct {
@@ -443,10 +505,13 @@ func loadDerp(ctx context.Context, bin string) map[string]derpRegion {
 		if json.Unmarshal([]byte(res.Stdout), &raw) == nil {
 			for _, r := range raw.Regions {
 				code := strings.ToLower(strings.TrimSpace(r.RegionCode))
-				if code == "" {
+				if code == "" && r.RegionID > 0 {
 					code = strconv.Itoa(r.RegionID)
 				}
 				if code == "" || (r.Latitude == 0 && r.Longitude == 0) {
+					continue
+				}
+				if r.Latitude < -90 || r.Latitude > 90 || r.Longitude < -180 || r.Longitude > 180 {
 					continue
 				}
 				name := r.RegionName
@@ -470,7 +535,8 @@ var pingRe = regexp.MustCompile(`(?i)\bin\s+([0-9.]+)\s*ms`)
 
 // Ping pings a peer through Tailscale and extracts the latency.
 func Ping(ctx context.Context, host string, timeout time.Duration) (string, float64, error) {
-	bin := FindBinary()
+	ctx = normalizeCtx(ctx)
+	bin := findBinary()
 	if bin == "" {
 		return "", 0, fmt.Errorf("tailscale is not installed")
 	}
@@ -481,7 +547,7 @@ func Ping(ctx context.Context, host string, timeout time.Duration) (string, floa
 	if secs < 1 {
 		secs = 1
 	}
-	res := execx.Run(ctx, timeout+3*time.Second, bin, "ping", "--timeout", fmt.Sprintf("%ds", secs), "--c", "1", host)
+	res := runExec(ctx, timeout+3*time.Second, bin, "ping", "--timeout", fmt.Sprintf("%ds", secs), "--c", "1", host)
 	out := strings.TrimSpace(res.Output())
 	if !res.OK() {
 		if out == "" {
@@ -500,18 +566,19 @@ func Ping(ctx context.Context, host string, timeout time.Duration) (string, floa
 
 // IP4 returns the first Tailscale IPv4 address of this node.
 func IP4(ctx context.Context) string {
-	bin := FindBinary()
+	ctx = normalizeCtx(ctx)
+	bin := findBinary()
 	if bin == "" {
 		return ""
 	}
-	res := execx.Run(ctx, 3*time.Second, bin, "ip", "-4")
+	res := runExec(ctx, 3*time.Second, bin, "ip", "-4")
 	if !res.OK() {
 		return ""
 	}
 	for _, line := range strings.Split(res.Stdout, "\n") {
 		line = strings.TrimSpace(line)
-		if strings.Count(line, ".") == 3 {
-			return line
+		if ip := net.ParseIP(line); ip != nil && ip.To4() != nil {
+			return ip.String()
 		}
 	}
 	return ""
@@ -519,15 +586,16 @@ func IP4(ctx context.Context) string {
 
 // Version returns the installed Tailscale version string.
 func Version(ctx context.Context) string {
-	bin := FindBinary()
+	ctx = normalizeCtx(ctx)
+	bin := findBinary()
 	if bin == "" {
 		return ""
 	}
-	res := execx.Run(ctx, 3*time.Second, bin, "version")
+	res := runExec(ctx, 3*time.Second, bin, "version")
 	if !res.OK() {
 		return ""
 	}
-	line := strings.TrimSpace(strings.Split(res.Stdout, "\n")[0])
+	line := strings.TrimSpace(strings.Split(strings.TrimSpace(res.Stdout), "\n")[0])
 	return line
 }
 

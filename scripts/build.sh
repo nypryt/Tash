@@ -14,7 +14,13 @@ cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 
 GO="${GO:-go}"
-VERSION="${VERSION:-1.2.1}"
+if [ -z "${VERSION:-}" ]; then
+  VERSION="$(tr -d ' \t\r\n' < VERSION)"
+fi
+if [ -z "$VERSION" ]; then
+  echo "build.sh: VERSION file is empty or missing" >&2
+  exit 2
+fi
 if [ -z "${COMMIT:-}" ]; then
   COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
 fi
@@ -117,7 +123,7 @@ for target in "${targets[@]}"; do
   else
     cp "$out" "$stage/payload/tash"
   fi
-  for doc in README.md LICENSE NOTICE TERMS.md; do
+  for doc in README.md LICENSE.md NOTICE TERMS.md; do
     [ -f "$doc" ] && cp "$doc" "$stage/payload/$doc"
   done
   for src in scripts/installer/*.go; do

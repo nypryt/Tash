@@ -16,6 +16,7 @@ import (
 	"tash.dev/tash/internal/sysinfo"
 	"tash.dev/tash/internal/tailscale"
 	"tash.dev/tash/internal/tashnet"
+	"tash.dev/tash/internal/version"
 )
 
 const gb = 1024 * 1024 * 1024
@@ -80,6 +81,14 @@ func Snapshot(t time.Time) snapshot.Snapshot {
 		LoadSupported:   true,
 		NetRx:           netRx,
 		NetTx:           netTx,
+		GPU: sysinfo.GPUInfo{
+			Available: true,
+			Name:      "NVIDIA GeForce RTX 4080 SUPER",
+			Vendor:    "NVIDIA",
+			Percent:   clamp(34+17*math.Sin(sec/5.5)+3*math.Sin(sec/1.7), 0, 100),
+			MemUsed:   uint64((5.1 + 0.5*math.Sin(sec/9.0)) * gb),
+			MemTotal:  uint64(16 * gb),
+		},
 		Disks: []sysinfo.DiskInfo{
 			{Mount: rootMount, Device: "nvme0n1p3", FS: "NTFS", Used: uint64(412 * gb), Total: uint64(1024 * gb), Percent: 40.2},
 			{Mount: "D:", Device: "nvme1n1", FS: "NTFS", Used: uint64(1610 * gb), Total: uint64(4096 * gb), Percent: 39.3},
@@ -225,11 +234,11 @@ func demoNetwork(now time.Time) tashnet.Status {
 		KeySet: true, NetworkID: netID, AgentRunning: true,
 		AgentAddr: "100.101.102.103:47821", Port: 47821,
 		Peers: []tashnet.Peer{
-			{Host: "atlas", DNS: "atlas.foxgrove.ts.net", IP: "100.88.12.4", Port: 47821, OS: "darwin", Version: "1.2.1", Name: "atlas", AgentID: "a1b2c3d4", NetworkID: netID, SameNetwork: true, LatencyMS: 142, Location: loc(51.51, -0.13, "London", "United Kingdom")},
-			{Host: "kite", DNS: "kite.foxgrove.ts.net", IP: "100.77.44.9", Port: 47821, OS: "linux", Version: "1.2.1", Name: "kite", AgentID: "b2c3d4e5", NetworkID: netID, SameNetwork: true, LatencyMS: 38, Location: loc(35.68, 139.69, "Tokyo", "Japan")},
-			{Host: "dune", DNS: "dune.foxgrove.ts.net", IP: "100.120.8.2", Port: 47821, OS: "freebsd", Version: "1.2.1", Name: "dune", AgentID: "c3d4e5f6", NetworkID: netID, SameNetwork: true, LatencyMS: 62, Location: loc(40.71, -74.01, "New York", "United States")},
-			{Host: "ember", DNS: "ember.foxgrove.ts.net", IP: "100.64.23.51", Port: 47821, OS: "windows", Version: "1.2.1", Name: "ember", AgentID: "d4e5f6a7", NetworkID: netID, SameNetwork: true, LatencyMS: 151, Location: loc(52.52, 13.40, "Berlin", "Germany")},
-			{Host: "fjord", DNS: "fjord.foxgrove.ts.net", IP: "100.110.2.33", Port: 47821, OS: "linux", Version: "1.2.1", Name: "fjord", AgentID: "e5f6a7b8", NetworkID: netID, SameNetwork: true, LatencyMS: 168, Location: loc(59.33, 18.07, "Stockholm", "Sweden")},
+			{Host: "atlas", DNS: "atlas.foxgrove.ts.net", IP: "100.88.12.4", Port: 47821, OS: "darwin", Version: version.Version, Name: "atlas", AgentID: "a1b2c3d4", NetworkID: netID, SameNetwork: true, LatencyMS: 142, Location: loc(51.51, -0.13, "London", "United Kingdom")},
+			{Host: "kite", DNS: "kite.foxgrove.ts.net", IP: "100.77.44.9", Port: 47821, OS: "linux", Version: version.Version, Name: "kite", AgentID: "b2c3d4e5", NetworkID: netID, SameNetwork: true, LatencyMS: 38, Location: loc(35.68, 139.69, "Tokyo", "Japan")},
+			{Host: "dune", DNS: "dune.foxgrove.ts.net", IP: "100.120.8.2", Port: 47821, OS: "freebsd", Version: version.Version, Name: "dune", AgentID: "c3d4e5f6", NetworkID: netID, SameNetwork: true, LatencyMS: 62, Location: loc(40.71, -74.01, "New York", "United States")},
+			{Host: "ember", DNS: "ember.foxgrove.ts.net", IP: "100.64.23.51", Port: 47821, OS: "windows", Version: version.Version, Name: "ember", AgentID: "d4e5f6a7", NetworkID: netID, SameNetwork: true, LatencyMS: 151, Location: loc(52.52, 13.40, "Berlin", "Germany")},
+			{Host: "fjord", DNS: "fjord.foxgrove.ts.net", IP: "100.110.2.33", Port: 47821, OS: "linux", Version: version.Version, Name: "fjord", AgentID: "e5f6a7b8", NetworkID: netID, SameNetwork: true, LatencyMS: 168, Location: loc(59.33, 18.07, "Stockholm", "Sweden")},
 		},
 		Messages: []tashnet.Message{
 			{ID: "m1", From: "atlas", FromID: "a1b2c3d4", Text: "Deploy finished on atlas — Jellyfin is updated.", At: now.Add(-8 * time.Minute)},

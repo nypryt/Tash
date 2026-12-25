@@ -1,0 +1,17 @@
+name: tash-searxng
+services:
+  searxng:
+    image: searxng/searxng:latest
+    container_name: tash-searxng
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=searxng"
+    ports:
+      - "{{web}}:8080"
+    environment:
+      - "TZ={{tz}}"
+      - "SEARXNG_BASE_URL=http://localhost:{{web}}/"
+      - "SEARXNG_SECRET=tash-searxng-secret-change-me"
+    volumes:
+      - "{{data}}/config:/etc/searxng"

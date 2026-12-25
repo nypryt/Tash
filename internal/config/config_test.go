@@ -3,6 +3,8 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -250,5 +252,168 @@ func TestFormatClockFallsBackToSystemForBadZone(t *testing.T) {
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	if got, want := c.FormatClock(ts), ts.Local().Format("15:04"); got != want {
 		t.Errorf("FormatClock with invalid zone = %q, want local %q", got, want)
+	}
+}
+
+func TestValidateDisplayAndPrivacy(t *testing.T) {
+	c := Default()
+	for _, mode := range DiskModes {
+		c.Display.DiskMode = mode
+		c.Validate()
+		if c.Display.DiskMode != mode {
+			t.Errorf("valid disk mode %q rewritten to %q", mode, c.Display.DiskMode)
+		}
+		if DiskModeLabel(mode) == "" {
+			t.Errorf("disk mode %q has no label", mode)
+		}
+	}
+	c.Display.DiskMode = "bogus"
+	c.Validate()
+	if c.Display.DiskMode != DefaultDiskMode {
+		t.Errorf("invalid disk mode = %q, want %q", c.Display.DiskMode, DefaultDiskMode)
+	}
+
+	// Privacy enabled with no categories selected must fail safe to all on.
+	c = Default()
+	c.Privacy = Privacy{Enabled: true}
+	c.Validate()
+	if !c.Privacy.Enabled {
+		t.Error("validate should keep privacy enabled")
+	}
+	if c.Privacy != (Privacy{
+		Enabled: true, Email: true, Hostnames: true, Locations: true, IPs: true,
+		Paths: true, Network: true, Files: true, Plugins: true,
+	}) {
+		t.Errorf("privacy fail-safe did not enable every category: %+v", c.Privacy)
+	}
+	// A partial selection is preserved.
+	c = Default()
+	c.Privacy = Privacy{Enabled: true, IPs: true, Email: true}
+	c.Validate()
+	if !c.Privacy.IPs || !c.Privacy.Email || c.Privacy.Paths || c.Privacy.Hostnames {
+		t.Errorf("privacy field selection changed unexpectedly: %+v", c.Privacy)
+	}
+	// Disabled privacy with no categories is valid (categories can be chosen later).
+	c = Default()
+	c.Privacy = Privacy{}
+	c.Validate()
+	if c.Privacy.Enabled || c.Privacy.AnyField() {
+		t.Errorf("disabled privacy should stay empty: %+v", c.Privacy)
+	}
+}
+
+func TestCustomThemeStorageValidation(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("TASH_HOME", home)
+
+	path, err := SaveCustomTheme("Ocean_Blue-1", "#12ab34", nil)
+	if err != nil {
+		t.Fatalf("SaveCustomTheme: %v", err)
+	}
+	dir, err := ThemesDir()
+	if err != nil {
+		t.Fatalf("ThemesDir: %v", err)
+	}
+	if filepath.Dir(path) != dir {
+		t.Errorf("theme saved outside themes dir: %s vs %s", path, dir)
+	}
+	if filepath.Base(path) != "ocean_blue-1.json" {
+		t.Errorf("unexpected theme filename %q", filepath.Base(path))
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read theme: %v", err)
+	}
+	if !strings.Contains(string(raw), `"accent": "#12AB34"`) {
+		t.Errorf("accent not normalized to uppercase in file: %s", raw)
+	}
+	ct, ok := LoadCustomTheme("OCEAN_BLUE-1")
+	if !ok || ct.Name != "ocean_blue-1" || ct.Accent != "#12AB34" {
+		t.Fatalf("LoadCustomTheme = %+v ok=%v", ct, ok)
+	}
+	if !IsValidTheme("ocean_blue-1") || !IsValidTheme(" Ocean_Blue-1 ") {
+		t.Error("saved custom theme should validate")
+	}
+	if names := CustomThemeNames(); len(names) != 1 || names[0] != "ocean_blue-1" {
+		t.Errorf("CustomThemeNames = %v", names)
+	}
+	if runtime.GOOS != "windows" {
+		if st, err := os.Stat(path); err == nil && st.Mode().Perm()&0o077 != 0 {
+			t.Errorf("theme file permissions too open: %o", st.Mode().Perm())
+		}
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".theme-") {
+			t.Errorf("leftover temp file %s", e.Name())
+		}
+	}
+
+	// Overrides round-trip and reject unknown slots or bad colors.
+	if _, err := SaveCustomTheme("override", "#112233", map[string]string{"accent": "#aabbcc", "panel": "#010203"}); err != nil {
+		t.Fatalf("override save: %v", err)
+	}
+	ct, ok = LoadCustomTheme("override")
+	if !ok || ct.Colors["accent"] != "#AABBCC" || ct.Colors["panel"] != "#010203" {
+		t.Errorf("override theme round-trip failed: %+v ok=%v", ct, ok)
+	}
+	for _, bad := range []struct {
+		name   string
+		accent string
+		colors map[string]string
+	}{
+		{"aurora", "#112233", nil}, // built-in reserved
+		{"bad name", "#112233", nil},
+		{"-leading", "#112233", nil},
+		{"../escape", "#112233", nil},
+		{strings.Repeat("a", 33), "#112233", nil},
+		{"valid", "112233", nil},
+		{"valid", "#12345", nil},
+		{"valid", "#GGGGGG", nil},
+		{"valid", "#112233", map[string]string{"accent": "#12345"}},
+		{"valid", "#112233", map[string]string{"nope": "#AABBCC"}},
+	} {
+		if _, err := SaveCustomTheme(bad.name, bad.accent, bad.colors); err == nil {
+			t.Errorf("SaveCustomTheme(%q,%q,%v) should fail", bad.name, bad.accent, bad.colors)
+		}
+	}
+	// Custom names never shadow built-ins.
+	if !IsValidTheme("aurora") || IsValidTheme("neon") {
+		t.Error("theme validity mismatch for built-in/unknown themes")
+	}
+
+	// Corrupt, mismatched and empty theme files are ignored.
+	if err := os.WriteFile(filepath.Join(dir, "corrupt.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "mismatch.json"), []byte(`{"name":"other","accent":"#112233"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "empty.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	names := CustomThemeNames()
+	for _, unwanted := range []string{"corrupt", "mismatch", "empty"} {
+		for _, n := range names {
+			if n == unwanted {
+				t.Errorf("invalid theme %q should be ignored, got %v", unwanted, names)
+			}
+		}
+		if IsValidTheme(unwanted) {
+			t.Errorf("invalid theme %q should not validate", unwanted)
+		}
+	}
+
+	// Custom themes survive config validation, and unknown themes still fall back.
+	c := Default()
+	c.Theme = "ocean_blue-1"
+	c.Validate()
+	if c.Theme != "ocean_blue-1" {
+		t.Errorf("Validate dropped valid custom theme: %q", c.Theme)
+	}
+	c.Theme = "neon"
+	c.Validate()
+	if c.Theme != "aurora" {
+		t.Errorf("unknown theme = %q, want aurora", c.Theme)
 	}
 }

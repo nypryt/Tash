@@ -299,19 +299,19 @@ func loadConfig(path string, create bool) (config.Config, string, error) {
 }
 
 func validThemeName(name string) bool {
-	name = strings.ToLower(strings.TrimSpace(name))
-	for _, t := range config.Themes {
-		if t == name {
-			return true
-		}
-	}
-	return false
+	return config.IsValidTheme(name)
+}
+
+func availableThemes() []string {
+	out := append([]string{}, config.Themes...)
+	out = append(out, config.CustomThemeNames()...)
+	return out
 }
 
 func applyOverrides(cfg *config.Config, theme string, ascii, compact, noBorders bool) error {
 	if theme = strings.TrimSpace(strings.ToLower(theme)); theme != "" {
 		if !validThemeName(theme) {
-			return fmt.Errorf("unknown theme %q (available: %s)", theme, strings.Join(config.Themes, ", "))
+			return fmt.Errorf("unknown theme %q (available: %s)", theme, strings.Join(availableThemes(), ", "))
 		}
 		cfg.Theme = theme
 	}

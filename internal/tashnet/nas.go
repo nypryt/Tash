@@ -13,9 +13,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"tash.dev/tash/internal/config"
@@ -29,16 +31,16 @@ const (
 )
 
 var (
-	ErrNASDisabled     = errors.New("NAS is disabled on this device")
-	ErrNASInvalidPath  = errors.New("invalid NAS path")
-	ErrNASNotFound     = errors.New("NAS path not found")
-	ErrNASExists       = errors.New("NAS path already exists")
-	ErrNASNotDir       = errors.New("NAS path is not a directory")
-	ErrNASIsDir        = errors.New("NAS path is a directory")
-	ErrNASQuota        = errors.New("NAS quota exceeded")
-	ErrNASNotEmpty     = errors.New("NAS directory is not empty")
-	ErrNASSymlink      = errors.New("symbolic links are not allowed in the NAS")
-	ErrNASUnsupported  = errors.New("unsupported NAS operation")
+	ErrNASDisabled    = errors.New("NAS is disabled on this device")
+	ErrNASInvalidPath = errors.New("invalid NAS path")
+	ErrNASNotFound    = errors.New("NAS path not found")
+	ErrNASExists      = errors.New("NAS path already exists")
+	ErrNASNotDir      = errors.New("NAS path is not a directory")
+	ErrNASIsDir       = errors.New("NAS path is a directory")
+	ErrNASQuota       = errors.New("NAS quota exceeded")
+	ErrNASNotEmpty    = errors.New("NAS directory is not empty")
+	ErrNASSymlink     = errors.New("symbolic links are not allowed in the NAS")
+	ErrNASUnsupported = errors.New("unsupported NAS operation")
 )
 
 // NASInfo summarizes the shared storage space exposed over Tashnet.
@@ -78,6 +80,32 @@ type nasStore struct {
 	root    string
 	quota   int64
 	enabled bool
+	state   *nasRootState
+}
+
+// nasRootState is shared by every nasStore created for the same NAS root in
+// this process. mu serializes path validation with filesystem operations and
+// quota accounting; uploadMu serializes the read/stream/commit quota
+// transaction across concurrent uploads (TUI, CLI and agent HTTP requests).
+type nasRootState struct {
+	mu       sync.Mutex
+	uploadMu sync.Mutex
+}
+
+var nasRootStates sync.Map // canonical root path -> *nasRootState
+
+// Hooks used by white-box failure-injection tests.
+var (
+	nasRename  = os.Rename
+	nasRemove  = os.Remove
+	nasWalkDir = filepath.WalkDir
+)
+
+func nasStateKey(root string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(root)
+	}
+	return root
 }
 
 func newNASStore(cfg config.Config) (*nasStore, error) {
@@ -101,7 +129,8 @@ func newNASStore(cfg config.Config) (*nasStore, error) {
 	if quota <= 0 {
 		quota = config.DefaultNASQuotaBytes
 	}
-	return &nasStore{root: abs, quota: quota, enabled: cfg.NAS.Enabled}, nil
+	raw, _ := nasRootStates.LoadOrStore(nasStateKey(abs), &nasRootState{})
+	return &nasStore{root: abs, quota: quota, enabled: cfg.NAS.Enabled, state: raw.(*nasRootState)}, nil
 }
 
 // nasCleanPath validates a client supplied path and returns it relative to the
@@ -131,6 +160,12 @@ func nasCleanPath(p string) (rel, canon string, err error) {
 		// Keep drive-like and otherwise ambiguous names out of the tree on
 		// every platform so a NAS made on one OS stays portable to another.
 		if strings.Contains(part, ":") || strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
+			return "", "", ErrNASInvalidPath
+		}
+		// Reserved for in-progress upload staging/backup files, which usage
+		// scans intentionally exclude. Clients must not be able to create or
+		// address them or hide files from quota accounting.
+		if strings.HasPrefix(part, nasTempPrefix) {
 			return "", "", ErrNASInvalidPath
 		}
 		parts = append(parts, part)
@@ -182,17 +217,19 @@ func (s *nasStore) resolve(rel string, allowMissingLeaf, createParents bool) (st
 	return cur, nil
 }
 
-func (s *nasStore) info() NASInfo {
+// info returns the shared space summary. A failed or incomplete walk is
+// reported as an error instead of looking like reliable usage accounting.
+func (s *nasStore) info() (NASInfo, error) {
+	s.state.mu.Lock()
+	defer s.state.mu.Unlock()
+	return s.infoLocked()
+}
+
+func (s *nasStore) infoLocked() (NASInfo, error) {
 	info := NASInfo{Enabled: s.enabled, QuotaBytes: s.quota}
-	_ = filepath.WalkDir(s.root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if p == s.root {
-				return nil
-			}
-			if d != nil && d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
+	err := nasWalkDir(s.root, func(p string, d fs.DirEntry, werr error) error {
+		if werr != nil {
+			return werr
 		}
 		if p == s.root {
 			return nil
@@ -212,17 +249,23 @@ func (s *nasStore) info() NASInfo {
 			return nil
 		}
 		fi, ierr := d.Info()
-		if ierr == nil && fi.Mode().IsRegular() {
+		if ierr != nil {
+			return ierr
+		}
+		if fi.Mode().IsRegular() {
 			info.UsedBytes += fi.Size()
 			info.Files++
 		}
 		return nil
 	})
+	if err != nil {
+		return info, fmt.Errorf("scan NAS folder: %w", err)
+	}
 	info.FreeBytes = s.quota - info.UsedBytes
 	if info.FreeBytes < 0 {
 		info.FreeBytes = 0
 	}
-	return info
+	return info, nil
 }
 
 func (s *nasStore) requireEnabled() error {
@@ -250,6 +293,8 @@ func entryFromInfo(name, canon string, fi os.FileInfo) NASEntry {
 }
 
 func (s *nasStore) list(rel, canon string) (*NASList, error) {
+	s.state.mu.Lock()
+	defer s.state.mu.Unlock()
 	full, err := s.resolve(rel, false, false)
 	if err != nil {
 		return nil, err
@@ -260,6 +305,9 @@ func (s *nasStore) list(rel, canon string) (*NASList, error) {
 			return nil, ErrNASNotFound
 		}
 		return nil, err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return nil, ErrNASSymlink
 	}
 	if !fi.IsDir() {
 		return nil, ErrNASNotDir
@@ -279,7 +327,7 @@ func (s *nasStore) list(rel, canon string) (*NASList, error) {
 		}
 		fi, ierr := de.Info()
 		if ierr != nil {
-			continue
+			return nil, fmt.Errorf("inspect %s: %w", name, ierr)
 		}
 		if !fi.IsDir() && !fi.Mode().IsRegular() {
 			continue
@@ -292,10 +340,16 @@ func (s *nasStore) list(rel, canon string) (*NASList, error) {
 		}
 		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
 	})
-	return &NASList{Path: canon, Entries: entries, Info: s.info()}, nil
+	info, err := s.infoLocked()
+	if err != nil {
+		return nil, err
+	}
+	return &NASList{Path: canon, Entries: entries, Info: info}, nil
 }
 
 func (s *nasStore) open(rel string) (*os.File, NASEntry, error) {
+	s.state.mu.Lock()
+	defer s.state.mu.Unlock()
 	full, err := s.resolve(rel, false, false)
 	if err != nil {
 		return nil, NASEntry{}, err
@@ -310,6 +364,9 @@ func (s *nasStore) open(rel string) (*os.File, NASEntry, error) {
 		}
 		return nil, NASEntry{}, err
 	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return nil, NASEntry{}, ErrNASSymlink
+	}
 	if fi.IsDir() {
 		return nil, NASEntry{}, ErrNASIsDir
 	}
@@ -318,11 +375,15 @@ func (s *nasStore) open(rel string) (*os.File, NASEntry, error) {
 	}
 	f, err := os.Open(full)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, NASEntry{}, ErrNASNotFound
+		}
 		return nil, NASEntry{}, err
 	}
 	// Re-check the opened handle so a swap between Lstat and Open cannot
-	// expose anything outside the root.
-	if ofi, serr := f.Stat(); serr != nil || !os.SameFile(fi, ofi) {
+	// expose anything outside the root. The handle itself remains safe to read
+	// even if the path is later replaced.
+	if ofi, serr := f.Stat(); serr != nil || !ofi.Mode().IsRegular() || !os.SameFile(fi, ofi) {
 		_ = f.Close()
 		return nil, NASEntry{}, ErrNASInvalidPath
 	}
@@ -331,46 +392,32 @@ func (s *nasStore) open(rel string) (*os.File, NASEntry, error) {
 }
 
 func (s *nasStore) save(rel, canon string, r io.Reader) (NASEntry, error) {
-	if rel == "" {
+	if rel == "" || canon == "/" {
 		return NASEntry{}, ErrNASIsDir
 	}
-	full, err := s.resolve(rel, true, false)
+	// One quota transaction at a time per NAS root, even when separate HTTP
+	// handlers or CLI calls created their own nasStore.
+	s.state.uploadMu.Lock()
+	defer s.state.uploadMu.Unlock()
+
+	s.state.mu.Lock()
+	full, existingSize, err := s.prepareSaveLocked(rel)
 	if err != nil {
+		s.state.mu.Unlock()
 		return NASEntry{}, err
 	}
-	if canon == "/" {
-		return NASEntry{}, ErrNASIsDir
+	used, err := s.usedNowLocked()
+	if err != nil {
+		s.state.mu.Unlock()
+		return NASEntry{}, err
 	}
-	var existingSize int64
-	if fi, lerr := os.Lstat(full); lerr == nil {
-		if fi.Mode()&os.ModeSymlink != 0 {
-			return NASEntry{}, ErrNASSymlink
-		}
-		if fi.IsDir() {
-			return NASEntry{}, ErrNASIsDir
-		}
-		if !fi.Mode().IsRegular() {
-			return NASEntry{}, ErrNASInvalidPath
-		}
-		existingSize = fi.Size()
-	} else if !os.IsNotExist(lerr) {
-		return NASEntry{}, lerr
-	}
-	parent := filepath.Dir(full)
-	if pfi, perr := os.Lstat(parent); perr != nil {
-		if os.IsNotExist(perr) {
-			return NASEntry{}, ErrNASNotFound
-		}
-		return NASEntry{}, perr
-	} else if !pfi.IsDir() {
-		return NASEntry{}, ErrNASNotDir
-	}
-
-	used := s.usedNow()
 	available := s.quota - used + existingSize
 	if available < 0 {
 		available = 0
 	}
+	parent := filepath.Dir(full)
+	s.state.mu.Unlock()
+
 	tmp, err := os.CreateTemp(parent, nasTempPrefix+"*")
 	if err != nil {
 		return NASEntry{}, err
@@ -378,7 +425,7 @@ func (s *nasStore) save(rel, canon string, r io.Reader) (NASEntry, error) {
 	tmpName := tmp.Name()
 	cleanup := func() {
 		_ = tmp.Close()
-		_ = os.Remove(tmpName)
+		_ = nasRemove(tmpName)
 	}
 	_ = tmp.Chmod(0o600)
 	n, copyErr := io.Copy(tmp, io.LimitReader(r, available+1))
@@ -395,22 +442,59 @@ func (s *nasStore) save(rel, canon string, r io.Reader) (NASEntry, error) {
 		return NASEntry{}, err
 	}
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
+		_ = nasRemove(tmpName)
 		return NASEntry{}, err
 	}
-	if err := os.Rename(tmpName, full); err != nil {
-		// Some Windows setups refuse replacing an existing file directly.
-		if existingSize > 0 {
-			if rerr := os.Remove(full); rerr == nil {
-				if rerr2 := os.Rename(tmpName, full); rerr2 == nil {
-					goto renamed
-				}
-			}
+
+	// Commit under the root lock: re-resolve the destination so a folder
+	// swapped for a symlink during the upload is rejected, then re-check the
+	// quota against fresh usage before atomically replacing the file.
+	s.state.mu.Lock()
+	defer s.state.mu.Unlock()
+	currentFull, err := s.resolve(rel, true, false)
+	if err != nil {
+		_ = nasRemove(tmpName)
+		return NASEntry{}, err
+	}
+	if filepath.Clean(currentFull) != filepath.Clean(full) {
+		_ = nasRemove(tmpName)
+		return NASEntry{}, ErrNASInvalidPath
+	}
+	if pfi, perr := os.Lstat(parent); perr != nil {
+		_ = nasRemove(tmpName)
+		if os.IsNotExist(perr) {
+			return NASEntry{}, ErrNASNotFound
 		}
-		_ = os.Remove(tmpName)
+		return NASEntry{}, perr
+	} else if pfi.Mode()&os.ModeSymlink != 0 {
+		_ = nasRemove(tmpName)
+		return NASEntry{}, ErrNASSymlink
+	} else if !pfi.IsDir() {
+		_ = nasRemove(tmpName)
+		return NASEntry{}, ErrNASNotDir
+	}
+	existingSize, err = s.saveTargetLocked(full)
+	if err != nil {
+		_ = nasRemove(tmpName)
 		return NASEntry{}, err
 	}
-renamed:
+	used, err = s.usedNowLocked()
+	if err != nil {
+		_ = nasRemove(tmpName)
+		return NASEntry{}, err
+	}
+	allowed := s.quota - used + existingSize
+	if allowed < 0 {
+		allowed = 0
+	}
+	if n > allowed {
+		_ = nasRemove(tmpName)
+		return NASEntry{}, ErrNASQuota
+	}
+	if err := replaceFile(tmpName, full); err != nil {
+		_ = nasRemove(tmpName)
+		return NASEntry{}, err
+	}
 	fi, err := os.Stat(full)
 	if err != nil {
 		return NASEntry{}, err
@@ -418,48 +502,156 @@ renamed:
 	return entryFromInfo(path.Base(rel), canon, fi), nil
 }
 
-func (s *nasStore) usedNow() int64 {
+// prepareSaveLocked validates the destination and returns any existing file
+// size that will be replaced (so only growth counts against the quota).
+func (s *nasStore) prepareSaveLocked(rel string) (string, int64, error) {
+	full, err := s.resolve(rel, true, false)
+	if err != nil {
+		return "", 0, err
+	}
+	parent := filepath.Dir(full)
+	pfi, perr := os.Lstat(parent)
+	if perr != nil {
+		if os.IsNotExist(perr) {
+			return "", 0, ErrNASNotFound
+		}
+		return "", 0, perr
+	}
+	if pfi.Mode()&os.ModeSymlink != 0 {
+		return "", 0, ErrNASSymlink
+	}
+	if !pfi.IsDir() {
+		return "", 0, ErrNASNotDir
+	}
+	size, err := s.saveTargetLocked(full)
+	if err != nil {
+		return "", 0, err
+	}
+	return full, size, nil
+}
+
+func (s *nasStore) saveTargetLocked(full string) (int64, error) {
+	fi, err := os.Lstat(full)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return 0, ErrNASSymlink
+	}
+	if fi.IsDir() {
+		return 0, ErrNASIsDir
+	}
+	if !fi.Mode().IsRegular() {
+		return 0, ErrNASInvalidPath
+	}
+	return fi.Size(), nil
+}
+
+func (s *nasStore) usedNowLocked() (int64, error) {
 	var used int64
-	_ = filepath.WalkDir(s.root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if d != nil && d.IsDir() {
+	err := nasWalkDir(s.root, func(p string, d fs.DirEntry, werr error) error {
+		if werr != nil {
+			return werr
+		}
+		if p == s.root {
+			return nil
+		}
+		name := d.Name()
+		if strings.HasPrefix(name, nasTempPrefix) {
+			if d.IsDir() {
 				return fs.SkipDir
 			}
 			return nil
 		}
-		if p == s.root || d.IsDir() || d.Type()&os.ModeSymlink != 0 {
+		if d.IsDir() || d.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
-		if strings.HasPrefix(d.Name(), nasTempPrefix) {
-			return nil
+		fi, ierr := d.Info()
+		if ierr != nil {
+			return ierr
 		}
-		if fi, ierr := d.Info(); ierr == nil && fi.Mode().IsRegular() {
+		if fi.Mode().IsRegular() {
 			used += fi.Size()
 		}
 		return nil
 	})
-	return used
+	if err != nil {
+		return 0, fmt.Errorf("scan NAS usage: %w", err)
+	}
+	return used, nil
 }
 
 func (s *nasStore) mkdir(rel, canon string) (NASEntry, error) {
-	full, err := s.resolve(rel, true, true)
-	if err != nil {
-		return NASEntry{}, err
-	}
 	if rel == "" {
 		return NASEntry{}, ErrNASExists
 	}
-	if _, lerr := os.Lstat(full); lerr == nil {
-		return NASEntry{}, ErrNASExists
-	} else if !os.IsNotExist(lerr) {
-		return NASEntry{}, lerr
+	s.state.mu.Lock()
+	defer s.state.mu.Unlock()
+	parts := strings.Split(rel, "/")
+	cur := s.root
+	for i, part := range parts {
+		last := i == len(parts)-1
+		next := filepath.Join(cur, part)
+		fi, err := os.Lstat(next)
+		switch {
+		case err == nil:
+			if fi.Mode()&os.ModeSymlink != 0 {
+				return NASEntry{}, ErrNASSymlink
+			}
+			if !fi.IsDir() {
+				if last {
+					return NASEntry{}, ErrNASExists
+				}
+				return NASEntry{}, ErrNASNotDir
+			}
+			if last {
+				return NASEntry{}, ErrNASExists
+			}
+		case os.IsNotExist(err):
+			if err := os.Mkdir(next, 0o700); err != nil {
+				if os.IsExist(err) {
+					// An external writer created it between Lstat and Mkdir.
+					fi, lerr := os.Lstat(next)
+					if lerr != nil {
+						return NASEntry{}, lerr
+					}
+					if fi.Mode()&os.ModeSymlink != 0 {
+						return NASEntry{}, ErrNASSymlink
+					}
+					if !fi.IsDir() {
+						if last {
+							return NASEntry{}, ErrNASExists
+						}
+						return NASEntry{}, ErrNASNotDir
+					}
+					if last {
+						return NASEntry{}, ErrNASExists
+					}
+				} else {
+					return NASEntry{}, err
+				}
+			}
+		default:
+			return NASEntry{}, err
+		}
+		cur = next
 	}
-	if err := os.MkdirAll(full, 0o700); err != nil {
+	full, err := s.resolve(rel, false, false)
+	if err != nil {
 		return NASEntry{}, err
 	}
 	fi, err := os.Lstat(full)
 	if err != nil {
 		return NASEntry{}, err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return NASEntry{}, ErrNASSymlink
+	}
+	if !fi.IsDir() {
+		return NASEntry{}, ErrNASNotDir
 	}
 	return entryFromInfo(path.Base(rel), canon, fi), nil
 }
@@ -468,6 +660,8 @@ func (s *nasStore) delete(rel, canon string, recursive bool) error {
 	if rel == "" || canon == "/" {
 		return ErrNASInvalidPath
 	}
+	s.state.mu.Lock()
+	defer s.state.mu.Unlock()
 	full, err := s.resolve(rel, false, false)
 	if err != nil {
 		return err
@@ -484,9 +678,18 @@ func (s *nasStore) delete(rel, canon string, recursive bool) error {
 	}
 	if fi.IsDir() {
 		if recursive {
-			return os.RemoveAll(full)
+			if err := os.RemoveAll(full); err != nil {
+				if os.IsNotExist(err) {
+					return ErrNASNotFound
+				}
+				return err
+			}
+			return nil
 		}
 		if err := os.Remove(full); err != nil {
+			if os.IsNotExist(err) {
+				return ErrNASNotFound
+			}
 			return ErrNASNotEmpty
 		}
 		return nil
@@ -500,13 +703,50 @@ func (s *nasStore) delete(rel, canon string, recursive bool) error {
 	return nil
 }
 
+// replaceFile atomically installs tmpName at dest. Plain rename is preferred
+// (and replaces existing files on POSIX and modern Windows). If the platform
+// refuses to replace an existing destination, the original is renamed to a
+// temporary backup first and restored if installing the new file fails; the
+// old file is never deleted before the new one is committed.
+func replaceFile(tmpName, dest string) error {
+	firstErr := nasRename(tmpName, dest)
+	if firstErr == nil {
+		return nil
+	}
+	fi, lerr := os.Lstat(dest)
+	if lerr != nil {
+		return firstErr
+	}
+	if fi.IsDir() {
+		return firstErr
+	}
+	placeholder, err := os.CreateTemp(filepath.Dir(dest), nasTempPrefix+"old-*")
+	if err != nil {
+		return fmt.Errorf("replace %s: %v (backup: %v)", filepath.Base(dest), firstErr, err)
+	}
+	backup := placeholder.Name()
+	_ = placeholder.Close()
+	_ = os.Remove(backup)
+	if err := nasRename(dest, backup); err != nil {
+		return fmt.Errorf("replace %s: %v (move original aside: %v)", filepath.Base(dest), firstErr, err)
+	}
+	if err := nasRename(tmpName, dest); err != nil {
+		if rerr := nasRename(backup, dest); rerr != nil {
+			return fmt.Errorf("replace %s: %v (restore failed: %v; original kept at %s)", filepath.Base(dest), err, rerr, backup)
+		}
+		return fmt.Errorf("replace %s: %w", filepath.Base(dest), err)
+	}
+	_ = nasRemove(backup)
+	return nil
+}
+
 // LocalNASInfo reports usage and quota for the local NAS folder.
 func LocalNASInfo(cfg config.Config) (NASInfo, error) {
 	store, err := newNASStore(cfg)
 	if err != nil {
 		return NASInfo{}, err
 	}
-	return store.info(), nil
+	return store.info()
 }
 
 // LocalNASList lists a folder in the local NAS.
@@ -612,31 +852,26 @@ func copyToLocalFile(r io.Reader, destPath string) (int64, error) {
 		return 0, err
 	}
 	tmpName := tmp.Name()
-	if _, err := io.Copy(tmp, r); err != nil {
+	n, err := io.Copy(tmp, r)
+	if err != nil {
 		_ = tmp.Close()
-		_ = os.Remove(tmpName)
+		_ = nasRemove(tmpName)
+		return 0, err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		_ = nasRemove(tmpName)
 		return 0, err
 	}
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
+		_ = nasRemove(tmpName)
 		return 0, err
 	}
-	if err := os.Rename(tmpName, destPath); err != nil {
-		if rerr := os.Remove(destPath); rerr == nil {
-			if rerr2 := os.Rename(tmpName, destPath); rerr2 == nil {
-				if fi, serr := os.Stat(destPath); serr == nil {
-					return fi.Size(), nil
-				}
-				return 0, nil
-			}
-		}
-		_ = os.Remove(tmpName)
+	if err := replaceFile(tmpName, destPath); err != nil {
+		_ = nasRemove(tmpName)
 		return 0, err
 	}
-	if fi, err := os.Stat(destPath); err == nil {
-		return fi.Size(), nil
-	}
-	return 0, nil
+	return n, nil
 }
 
 // LocalNASMkdir creates a folder in the local NAS.
@@ -835,7 +1070,12 @@ func (c *Controller) handleNAS(cfg config.Config, token string) http.HandlerFunc
 				methodNotAllowed(w, http.MethodGet)
 				return
 			}
-			writeJSON(w, http.StatusOK, store.info())
+			info, err := store.info()
+			if err != nil {
+				writeNASError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, info)
 		case "list":
 			if r.Method != http.MethodGet {
 				methodNotAllowed(w, http.MethodGet)
@@ -886,7 +1126,9 @@ func (c *Controller) handleNAS(cfg config.Config, token string) http.HandlerFunc
 					writeNASError(w, ErrNASIsDir)
 					return
 				}
-				entry, err := store.save(rel, canon, r.Body)
+				clearDeadline := touchReadDeadline(w, agentBodyIdleTimeout)
+				defer clearDeadline()
+				entry, err := store.save(rel, canon, &deadlineBody{rc: r.Body, w: w, idle: agentBodyIdleTimeout})
 				if err != nil {
 					writeNASError(w, err)
 					return
@@ -911,7 +1153,9 @@ func (c *Controller) handleNAS(cfg config.Config, token string) http.HandlerFunc
 				writeNASError(w, err)
 				return
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, nasMaxJSONBody)
+			clearDeadline := touchReadDeadline(w, agentBodyIdleTimeout)
+			defer clearDeadline()
+			r.Body = http.MaxBytesReader(w, &deadlineBody{rc: r.Body, w: w, idle: agentBodyIdleTimeout}, nasMaxJSONBody)
 			var req NASCmdRequest
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				writeError(w, http.StatusBadRequest, "invalid JSON body")

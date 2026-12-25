@@ -111,14 +111,17 @@ func (w *limitedBuffer) String() string {
 
 // Options customizes a captured command.
 type Options struct {
-	Timeout time.Duration // zero or negative means rely on ctx
-	Dir     string
-	Env     []string // appended to the current environment
-	Stdin   []byte
+	Timeout    time.Duration
+	Dir        string
+	Env        []string // appended to the current environment unless ReplaceEnv is set
+	ReplaceEnv bool     // use Env as the complete child environment
+	Stdin      []byte
 }
 
 // RunOpts executes a command with full control over timeout, working
-// directory, extra environment variables and stdin.
+// directory, environment and stdin. Cancellation (including timeouts) kills
+// the launched process and, where the platform supports it, its child process
+// tree: a process group on Unix and a taskkill /T tree on Windows.
 func RunOpts(ctx context.Context, opts Options, name string, args ...string) Result {
 	start := time.Now()
 	if name == "" {
@@ -133,11 +136,15 @@ func RunOpts(ctx context.Context, opts Options, name string, args ...string) Res
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.SysProcAttr = platform.HideWindow()
+	configureProcessTree(cmd)
 	if opts.Dir != "" {
 		cmd.Dir = opts.Dir
 	}
-	cmd.Env = append(os.Environ(), opts.Env...)
+	if opts.ReplaceEnv {
+		cmd.Env = append([]string(nil), opts.Env...)
+	} else {
+		cmd.Env = append(os.Environ(), opts.Env...)
+	}
 	if opts.Stdin != nil {
 		cmd.Stdin = bytes.NewReader(opts.Stdin)
 	}

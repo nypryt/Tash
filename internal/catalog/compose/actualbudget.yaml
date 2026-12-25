@@ -1,0 +1,15 @@
+name: tash-actualbudget
+services:
+  actualbudget:
+    image: actualbudget/actual-server:latest
+    container_name: tash-actualbudget
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=actualbudget"
+    ports:
+      - "{{web}}:5006"
+    environment:
+      - "TZ={{tz}}"
+    volumes:
+      - "{{data}}/data:/data"

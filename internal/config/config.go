@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -27,6 +28,81 @@ var NavPositions = []string{"left", "right", "top", "bottom"}
 
 // ClockFormats are the built-in header clock layouts (Go time layout syntax).
 var ClockFormats = []string{"Mon 15:04:05", "15:04:05", "3:04:05 PM", "Mon 02 Jan 15:04", "2006-01-02 15:04:05"}
+
+// DiskModes are the supported ways the System card shows disks: the first
+// disk ("c", C: on Windows), the second disk ("d", D:), both added together
+// ("combined") or one gauge each ("separate").
+var DiskModes = []string{"c", "d", "combined", "separate"}
+
+// DefaultDiskMode preserves the original single-disk display.
+const DefaultDiskMode = "c"
+
+// DiskModeLabel returns the human-readable name of a disk display mode.
+func DiskModeLabel(mode string) string {
+	switch mode {
+	case "c":
+		return "C: only"
+	case "d":
+		return "D: only"
+	case "combined":
+		return "Both combined"
+	case "separate":
+		return "Both separate"
+	}
+	return "C: only"
+}
+
+// ThemeSlots lists the palette slot names accepted in custom theme files.
+var ThemeSlots = []string{
+	"primary", "secondary", "accent", "good", "warn", "bad",
+	"text", "muted", "faint", "border", "focus", "selection", "on_selection",
+	"panel", "panel_alt", "land", "ocean", "grid", "relay", "track",
+}
+
+// CustomTheme is the JSON document stored under the themes folder. Accent is
+// the chosen #RRGGBB color; Colors optionally overrides any palette slot.
+type CustomTheme struct {
+	Name   string            `json:"name"`
+	Accent string            `json:"accent"`
+	Colors map[string]string `json:"colors,omitempty"`
+}
+
+// Display customizes the System card meters.
+type Display struct {
+	DiskMode       string `json:"disk_mode"`
+	ShowGPU        bool   `json:"show_gpu"`
+	ShowSparklines bool   `json:"show_sparklines"`
+	ShowNetRates   bool   `json:"show_net_rates"`
+}
+
+// Privacy controls the privacy-mode redaction applied to every rendered frame.
+// Enabled is the master switch; the remaining fields choose what is blurred.
+type Privacy struct {
+	Enabled   bool `json:"enabled"`
+	Email     bool `json:"blur_email"`
+	Hostnames bool `json:"blur_hostnames"`
+	Locations bool `json:"blur_locations"`
+	IPs       bool `json:"blur_ips"`
+	Paths     bool `json:"blur_paths"`
+	Network   bool `json:"blur_network"`
+	Files     bool `json:"blur_files"`
+	Plugins   bool `json:"blur_plugins"`
+}
+
+// DefaultPrivacy returns the blur fields enabled when privacy mode is turned
+// on for the first time. Privacy mode itself starts disabled.
+func DefaultPrivacy() Privacy {
+	return Privacy{
+		Email: true, Hostnames: true, Locations: true, IPs: true,
+		Paths: true, Network: true, Files: true, Plugins: true,
+	}
+}
+
+// AnyField reports whether at least one blur category is selected.
+func (p Privacy) AnyField() bool {
+	return p.Email || p.Hostnames || p.Locations || p.IPs ||
+		p.Paths || p.Network || p.Files || p.Plugins
+}
 
 // DefaultClockFormat is the header clock layout used until changed.
 const DefaultClockFormat = "Mon 15:04:05"
@@ -99,8 +175,13 @@ type Config struct {
 	ShowClock       bool                      `json:"show_clock"`
 	ClockFormat     string                    `json:"clock_format,omitempty"`
 	ClockTimezone   string                    `json:"clock_timezone,omitempty"`
+	ShowGradient    bool                      `json:"show_gradient"`
+	ShowHost        bool                      `json:"show_host"`
+	ShowFooterHints bool                      `json:"show_footer_hints"`
 	RefreshSeconds  int                       `json:"refresh_seconds"`
 	AutoHideUnused  bool                      `json:"auto_hide_unused"`
+	Display         Display                   `json:"display"`
+	Privacy         Privacy                   `json:"privacy"`
 	Modules         Modules                   `json:"modules"`
 	Nav             Nav                       `json:"nav"`
 	Keymap          map[string]string         `json:"keymap,omitempty"`
@@ -181,6 +262,11 @@ type Plugins struct {
 	Directory      string `json:"directory,omitempty"`
 	TimeoutSeconds int    `json:"timeout_seconds"`
 	AutoRun        bool   `json:"auto_run"`
+	// InheritEnv passes Tash's complete host environment to plugin processes.
+	// The default (false) gives plugins a small allowlisted base environment
+	// plus the TASH_* variables and manifest "env" values. Plugins still run
+	// with the user's privileges either way; this is not a sandbox.
+	InheritEnv bool `json:"inherit_env,omitempty"`
 }
 
 var deckCards = []string{"system", "tailscale", "tashnet", "docker", "plugins", "quick", "activity"}
@@ -195,11 +281,21 @@ func Default() Config {
 		Theme:          "aurora",
 		Animations:     true,
 		UseUnicode:     true,
-		ShowBorders:    true,
-		ShowClock:      true,
-		ClockFormat:    DefaultClockFormat,
-		RefreshSeconds: 5,
-		AutoHideUnused: true,
+		ShowBorders:     true,
+		ShowClock:       true,
+		ClockFormat:     DefaultClockFormat,
+		ShowGradient:    true,
+		ShowHost:        true,
+		ShowFooterHints: true,
+		RefreshSeconds:  5,
+		AutoHideUnused:  true,
+		Display: Display{
+			DiskMode:       DefaultDiskMode,
+			ShowGPU:        true,
+			ShowSparklines: true,
+			ShowNetRates:   true,
+		},
+		Privacy: DefaultPrivacy(),
 		Modules: Modules{
 			Docker: true, Tailscale: true, Tashnet: true,
 			Catalog: true, Plugins: true, Map: true, NAS: true,
@@ -291,15 +387,26 @@ func (c *Config) Validate() {
 	if c.Version < SchemaVersion {
 		c.Version = SchemaVersion
 	}
-	validTheme := false
-	for _, t := range Themes {
-		if c.Theme == t {
-			validTheme = true
+	c.Theme = strings.ToLower(strings.TrimSpace(c.Theme))
+	if !IsValidTheme(c.Theme) {
+		c.Theme = "aurora"
+	}
+	validDisk := false
+	for _, m := range DiskModes {
+		if c.Display.DiskMode == m {
+			validDisk = true
 			break
 		}
 	}
-	if !validTheme {
-		c.Theme = "aurora"
+	if !validDisk {
+		c.Display.DiskMode = DefaultDiskMode
+	}
+	// Privacy mode must never end up enabled with every category off by a
+	// hand-edited or partial config; fail safe to all categories.
+	if c.Privacy.Enabled && !c.Privacy.AnyField() {
+		d := DefaultPrivacy()
+		d.Enabled = true
+		c.Privacy = d
 	}
 	c.RefreshSeconds = clamp(c.RefreshSeconds, 2, 300)
 	c.Network.ProbeTimeoutMS = clamp(c.Network.ProbeTimeoutMS, 200, 5000)
@@ -740,6 +847,208 @@ func (c Config) FindLocation(names ...string) (geo.Location, bool) {
 		}
 	}
 	return geo.Location{}, false
+}
+
+// Custom themes --------------------------------------------------------------
+
+var (
+	themeSlugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+	themeHexRe  = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
+)
+
+// ThemesDir returns the folder that holds custom theme JSON files.
+func ThemesDir() (string, error) {
+	base, err := platform.ConfigDir()
+	if err != nil {
+		home := platform.HomeDir()
+		if home == "" {
+			return "", err
+		}
+		return filepath.Join(home, ".tash", "themes"), nil
+	}
+	return filepath.Join(base, "themes"), nil
+}
+
+// ValidThemeSlug reports whether name is a safe custom theme identifier.
+func ValidThemeSlug(name string) bool {
+	return themeSlugRe.MatchString(strings.ToLower(strings.TrimSpace(name)))
+}
+
+func builtinTheme(name string) bool {
+	for _, t := range Themes {
+		if t == name {
+			return true
+		}
+	}
+	return false
+}
+
+func validThemeColors(colors map[string]string) bool {
+	if len(colors) == 0 {
+		return false
+	}
+	for k, v := range colors {
+		known := false
+		for _, s := range ThemeSlots {
+			if s == k {
+				known = true
+				break
+			}
+		}
+		if !known || !themeHexRe.MatchString(v) {
+			return false
+		}
+	}
+	return true
+}
+
+// LoadCustomTheme reads a single custom theme file. Bare names are normalized
+// to a safe lower-case slug; anything else is rejected.
+func LoadCustomTheme(name string) (CustomTheme, bool) {
+	slug := strings.ToLower(strings.TrimSpace(name))
+	if !themeSlugRe.MatchString(slug) {
+		return CustomTheme{}, false
+	}
+	dir, err := ThemesDir()
+	if err != nil {
+		return CustomTheme{}, false
+	}
+	b, err := os.ReadFile(filepath.Join(dir, slug+".json"))
+	if err != nil {
+		return CustomTheme{}, false
+	}
+	var ct CustomTheme
+	if err := json.Unmarshal(b, &ct); err != nil {
+		return CustomTheme{}, false
+	}
+	ct.Name = strings.ToLower(strings.TrimSpace(ct.Name))
+	if ct.Name == "" {
+		ct.Name = slug
+	}
+	if ct.Name != slug {
+		return CustomTheme{}, false
+	}
+	if strings.TrimSpace(ct.Accent) != "" && !themeHexRe.MatchString(strings.TrimSpace(ct.Accent)) {
+		return CustomTheme{}, false
+	}
+	if ct.Colors != nil && !validThemeColors(ct.Colors) {
+		return CustomTheme{}, false
+	}
+	if strings.TrimSpace(ct.Accent) == "" && len(ct.Colors) == 0 {
+		return CustomTheme{}, false
+	}
+	ct.Accent = strings.TrimSpace(ct.Accent)
+	return ct, true
+}
+
+// CustomThemeNames returns the sorted names of valid custom themes stored in
+// the themes folder. Built-in names are never duplicated.
+func CustomThemeNames() []string {
+	dir, err := ThemesDir()
+	if err != nil {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".json") {
+			continue
+		}
+		slug := strings.ToLower(strings.TrimSuffix(e.Name(), filepath.Ext(e.Name())))
+		if builtinTheme(slug) || !themeSlugRe.MatchString(slug) {
+			continue
+		}
+		if _, ok := LoadCustomTheme(slug); ok {
+			out = append(out, slug)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// IsValidTheme reports whether name is a built-in or stored custom theme.
+func IsValidTheme(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if builtinTheme(name) {
+		return true
+	}
+	_, ok := LoadCustomTheme(name)
+	return ok
+}
+
+// SaveCustomTheme validates and atomically writes a custom theme JSON file to
+// the themes folder with owner-only permissions. It returns the file path.
+func SaveCustomTheme(name, accent string, colors map[string]string) (string, error) {
+	slug := strings.ToLower(strings.TrimSpace(name))
+	if !themeSlugRe.MatchString(slug) {
+		return "", fmt.Errorf("invalid theme name %q: use 1-32 lowercase letters, digits, - or _", name)
+	}
+	if builtinTheme(slug) {
+		return "", fmt.Errorf("theme name %q is reserved for a built-in theme", slug)
+	}
+	accent = strings.ToUpper(strings.TrimSpace(accent))
+	if !themeHexRe.MatchString(accent) {
+		return "", fmt.Errorf("invalid accent color %q: want #RRGGBB", accent)
+	}
+	if len(colors) > 0 && !validThemeColors(colors) {
+		return "", fmt.Errorf("theme palette contains an unknown slot or invalid color")
+	}
+	clean := make(map[string]string, len(colors))
+	for k, v := range colors {
+		clean[k] = strings.ToUpper(v)
+	}
+	ct := CustomTheme{Name: slug, Accent: accent, Colors: clean}
+	dir, err := ThemesDir()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	b, err := json.MarshalIndent(ct, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	b = append(b, '\n')
+	path := filepath.Join(dir, slug+".json")
+	if err := writeAtomic(path, b); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func writeAtomic(path string, b []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".theme-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = err // Windows has limited POSIX permission support.
+	}
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		time.Sleep(30 * time.Millisecond)
+		if err2 := os.Rename(tmpName, path); err2 != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *Config) SetLocation(name string, loc geo.Location) {

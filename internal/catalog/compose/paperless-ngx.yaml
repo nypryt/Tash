@@ -1,0 +1,55 @@
+name: tash-paperless-ngx
+services:
+  app:
+    image: ghcr.io/paperless-ngx/paperless-ngx:latest
+    container_name: tash-paperless-ngx
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    labels:
+      - "tash.managed=true"
+      - "tash.app=paperless-ngx"
+    ports:
+      - "{{web}}:8000"
+    environment:
+      - "TZ={{tz}}"
+      - "PAPERLESS_URL=http://localhost:{{web}}"
+      - "PAPERLESS_SECRET_KEY=tash-paperless-ngx-secret-change-me"
+      - "PAPERLESS_REDIS=redis://redis:6379"
+      - "PAPERLESS_DBENGINE=postgresql"
+      - "PAPERLESS_DBHOST=db"
+      - "PAPERLESS_DBNAME=paperless"
+      - "PAPERLESS_DBUSER=paperless"
+      - "PAPERLESS_DBPASS=tashpaperless"
+      - "PAPERLESS_OCR_LANGUAGE=eng"
+      - "USERMAP_UID={{puid}}"
+      - "USERMAP_GID={{pgid}}"
+    volumes:
+      - "{{data}}/data:/usr/src/paperless/data"
+      - "{{data}}/media:/usr/src/paperless/media"
+      - "{{data}}/export:/usr/src/paperless/export"
+      - "{{data}}/consume:/usr/src/paperless/consume"
+  db:
+    image: postgres:16-alpine
+    container_name: tash-paperless-ngx-db
+    restart: unless-stopped
+    environment:
+      - "POSTGRES_DB=paperless"
+      - "POSTGRES_USER=paperless"
+      - "POSTGRES_PASSWORD=tashpaperless"
+    volumes:
+      - "{{data}}/pgdata:/var/lib/postgresql/data"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paperless -d paperless"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  redis:
+    image: redis:7-alpine
+    container_name: tash-paperless-ngx-redis
+    restart: unless-stopped
+    volumes:
+      - "{{data}}/redis:/data"

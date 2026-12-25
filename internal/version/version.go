@@ -8,21 +8,21 @@ import (
 
 // These values are injected at build time with -ldflags -X.
 var (
-	Version = "1.2.1"
-	Commit  = "pre-release"
-	Date    = "12-22-26"
+	Version = "1.2.2"
+	Commit  = "release"
+	Date    = "12-24-26"
 )
 
 const (
 	AppName     = "Tash"
 	Codename    = "Nebula"
-	Tagline     = "Lightweight AIO TUI Dashboard"
+	Tagline     = "Your Network , At A Glace."
 	Company     = "Nypr Studioz"
 	CreatorOne  = "Opencode"
 	CreatorTwo  = "Nypr"
 	Copyright   = "Copyright © 2026 Nypr Studioz. All rights reserved."
-	License     = "Apache-2.0"
-	LicenseName = "Apache License 2.0"
+	License     = "PolyForm-Noncommercial-1.0.0"
+	LicenseName = "PolyForm Noncommercial License 1.0.0"
 	RepoURL     = "https://github.com/nypryt/Tash"
 	DocsURL     = "https://github.com/nypryt/Tash#readme"
 	IssuesURL   = "https://github.com/nypryt/Tash/issues"

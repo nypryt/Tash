@@ -17,6 +17,7 @@ import (
 
 // nasLoadedMsg carries a finished directory listing (local or from a peer).
 type nasLoadedMsg struct {
+	seq  uint64
 	key  string
 	dir  string
 	list *tashnet.NASList
@@ -207,12 +208,14 @@ func (a *App) nasLoadCmd() tea.Cmd {
 	key, dir := a.nasTargetKey(), a.nasDir
 	cfg, ctx := a.cfg, a.ctx
 	peer, isPeer := a.nasTargetPeer()
+	a.nasReqSeq++
+	seq := a.nasReqSeq
 	a.nasBusy = true
 	return func() tea.Msg {
 		if isPeer {
 			port := nasPeerPort(peer, cfg.Tashnet.Port)
 			list, err := tashnet.NASListFetch(ctx, peer.IP, port, cfg.Tashnet.Key, dir, 8*time.Second)
-			msg := nasLoadedMsg{key: key, dir: dir, err: err}
+			msg := nasLoadedMsg{seq: seq, key: key, dir: dir, err: err}
 			if err == nil && list != nil {
 				msg.list = list
 				msg.info = list.Info
@@ -225,9 +228,9 @@ func (a *App) nasLoadCmd() tea.Cmd {
 			if ierr == nil {
 				info.Enabled = cfg.NAS.Enabled
 			}
-			return nasLoadedMsg{key: key, dir: dir, info: info, err: err}
+			return nasLoadedMsg{seq: seq, key: key, dir: dir, info: info, err: err}
 		}
-		return nasLoadedMsg{key: key, dir: dir, list: list, info: list.Info}
+		return nasLoadedMsg{seq: seq, key: key, dir: dir, list: list, info: list.Info}
 	}
 }
 

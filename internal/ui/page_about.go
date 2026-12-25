@@ -50,7 +50,7 @@ func (a *App) aboutBanner(inner int) []string {
 			if i%2 == 1 {
 				from, to = p.Primary, p.Accent
 			}
-			out = append(out, gradientText(l, from, to, true))
+			out = append(out, gradientText(l, from, to, a.cfg.ShowGradient))
 		}
 		return out
 	}
@@ -69,7 +69,7 @@ func (a *App) aboutBanner(inner int) []string {
 			if i%2 == 1 {
 				from, to = p.Primary, p.Accent
 			}
-			out = append(out, gradientText(l, from, to, true))
+			out = append(out, gradientText(l, from, to, a.cfg.ShowGradient))
 		}
 		return out
 	}
@@ -112,11 +112,11 @@ func (a *App) aboutLeftLines(inner int) []string {
 		{"Tashnet", "encrypted device-to-device messages, file drops and peer discovery secured by a single shared network key."},
 		{"Docker", "containers, stacks and images with start, stop, restart, live logs and removal."},
 		{"Tailscale", "tailnet devices, online state, DERP relays, latency pings and shared locations."},
-		{"Catalog", "30 embedded self-hosted apps with curated Compose templates and native install plans for every OS — works offline."},
+		{"Catalog", "42 embedded self-hosted apps with curated Compose templates and native install plans for every OS — works offline."},
 		{"NAS", "shared storage: browse, upload, download and manage files on any Tashnet peer, with a configurable space allocation."},
 		{"Plugins", "drop-in scripts that return widgets as JSON; create the bundled sample to start your own."},
 		{"Device Map", "an offline, zoomable world map with embedded land polygons that plots tailnet devices and DERP relays with no external tiles."},
-		{"Settings", "themes, compact layout, ASCII fallback, module visibility, map tuning and per-card Deck control."},
+		{"Settings", "themes and a true-color theme editor, display and disk meters, privacy mode, compact layout, ASCII fallback, module visibility, map tuning and per-card Deck control."},
 	}
 	for _, f := range features {
 		bullet := "  " + fg(p.Primary).Render(a.sym("◆", "*")) + " "
@@ -137,7 +137,7 @@ func (a *App) aboutLeftLines(inner int) []string {
 
 func (a *App) aboutInfoLines(inner int) []string {
 	p := a.palette()
-	wrapW := maxInt(10, inner-16)
+	wrapW := maxInt(10, inner-14)
 	var body []string
 	kv := func(label, value string) {
 		value = a.txt(value)
@@ -168,7 +168,8 @@ func (a *App) aboutInfoLines(inner int) []string {
 	kv("Runtime", fmt.Sprintf("%s · %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH))
 	kv("Owner", version.Company)
 	kv("Creators", version.CreatorsLine())
-	kv("License", version.LicenseName+" ("+version.License+")")
+	kv("License", version.LicenseName)
+	kv("License ID", version.License)
 	kv("Terms", "v"+version.TermsVer)
 	kv("Config", fmt.Sprintf("schema v%d", version.SchemaVer))
 
@@ -208,7 +209,7 @@ func (a *App) aboutInfoLines(inner int) []string {
 
 	section("LICENSE & COPYRIGHT")
 	body = append(body, "  "+boldFG(p.Text).Render(version.LicenseName+" ("+version.License+")"))
-	para("Tash is free and open-source software released under the Apache License, Version 2.0. You may use, modify and distribute it under the terms of that license; see the LICENSE file for the full text.")
+	para("Tash is released under the PolyForm Noncommercial License 1.0.0. The license permits noncommercial use only and includes strict conditions and termination terms; see LICENSE.md for the full text.")
 	para("Use of Tash is also subject to the Tash Terms & Conditions (v" + version.TermsVer + "), including the \"as is\" warranty disclaimer and limitation of liability: Nypr Studioz, Opencode and Nypr are not responsible for any damage arising from the installation or use of Tash. Review TERMS.md or run `tash terms`.")
 	para("Built with Go and open-source packages including Bubble Tea, Lip Gloss, gopsutil and go-runewidth. Their licenses and trademarks belong to their respective authors.")
 	body = append(body, "", "  "+fg(p.Faint).Render(a.txt(version.Copyright)))
@@ -220,6 +221,8 @@ func (a *App) viewAbout(width, height int) []string {
 	bodyH := maxInt(1, height-a.boxChromeH())
 
 	if width >= 92 {
+		// Leave the left column wide enough to keep the copyright notice on
+		// one line even when the sidebar consumes part of the frame.
 		leftW := clampInt(width*52/100, 48, 66)
 		rightW := width - leftW - 1
 		leftInner := a.boxInnerW(leftW)

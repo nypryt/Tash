@@ -1,0 +1,30 @@
+name: tash-changedetection
+services:
+  changedetection:
+    image: dgtlmoon/changedetection.io:latest
+    container_name: tash-changedetection
+    restart: unless-stopped
+    depends_on:
+      - browser
+    labels:
+      - "tash.managed=true"
+      - "tash.app=changedetection"
+    ports:
+      - "{{web}}:5000"
+    environment:
+      - "TZ={{tz}}"
+      - "BASE_URL=http://localhost:{{web}}"
+      - "PLAYWRIGHT_DRIVER_URL=ws://browser:3000"
+    volumes:
+      - "{{data}}/datastore:/datastore"
+  browser:
+    image: dgtlmoon/sockpuppetbrowser:latest
+    container_name: tash-changedetection-browser
+    restart: unless-stopped
+    environment:
+      - "SCREEN_WIDTH=1920"
+      - "SCREEN_HEIGHT=1024"
+      - "SCREEN_DEPTH=16"
+      - "MAX_CONCURRENT_CHROME_PROCESSES=4"
+    cap_add:
+      - "SYS_ADMIN"

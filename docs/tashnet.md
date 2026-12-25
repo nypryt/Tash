@@ -73,7 +73,7 @@ Tashnet is HTTP over the Tailscale interface:
 
 ## Agent endpoints
 
-The agent is an `http.Server` with a 5-second header timeout and a 90-second idle timeout.
+The agent is an `http.Server` with a 5-second header read timeout, a 90-second idle timeout and a 30-second read deadline for request bodies that is refreshed before every body read. The per-read idle deadline (`agentBodyIdleTimeout`, 30 seconds) bounds stalled uploads without cutting off legitimate large transfers that keep making progress: as long as bytes arrive, the transfer may run up to the client's 30-minute transfer limit; if no bytes arrive for 30 seconds the body read fails, the handler aborts, and any partial inbox or NAS temporary file is removed. The deadline is set when a body-consuming request starts and cleared when it finishes so keep-alive connections can serve the next request.
 
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
@@ -92,7 +92,7 @@ Errors are JSON: `{"error":"unauthorized"}` with an appropriate status. Wrong me
 {
   "protocol": 1,
   "app": "tash",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "agent_id": "a1b2c3d4e5f60718",
   "network_id": "tn-1a2b3c4d5e6f",
   "name": "atlas",
@@ -165,11 +165,38 @@ Streams the request body into the inbox directory:
 - Maximum body: **4 GiB**; larger uploads get `413 Request Entity Too Large`.
 - The file name is path-unescaped and sanitized with `platform.SafeName`; path separators cannot escape the inbox.
 - The stored name is `<YYYYMMDD-HHMMSS>-<4 hex>-<safe name>`, for example `20260102-150405-9f3a-report.pdf`.
-- Files are created with `O_EXCL` and mode `0600`; the inbox is created with `0700`.
+- The inbox is created with mode `0700`. The file is allocated and opened atomically with `O_CREATE|O_EXCL` and mode `0600`; if a generated name collides with a concurrent upload, Tash retries with a new random suffix (up to 16 attempts) instead of failing after a check-then-open race. The body is streamed into the already-open handle, so concurrent uploads can never overwrite each other.
+- If copying the body fails (client disconnect, read idle timeout, I/O error) or exceeds 4 GiB, the partial inbox file is removed.
 - Success: `201 Created` with `{"name":"20260102-150405-9f3a-report.pdf","bytes":12345}`.
-- The client sends only regular files and gives up after 30 minutes.
+- The client sends only regular files, uses an idle-bounded stream, and gives up after a 30-minute overall deadline.
 
 Files are one-way drops. Tash does not notify the sender when the recipient opens them, and it does not delete them automatically.
+
+## NAS endpoints
+
+The NAS API exposes the shared storage folder with the same bearer authentication and the same request-body deadline rules as file drops. Paths are relative to the NAS root (`?path=folder/file`); an empty path is the root. Endpoints:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/v1/nas/info` | Usage, quota, file and folder counts. |
+| `GET` | `/v1/nas/list?path=DIR` | Entries and usage summary for a folder (default `/`). Hidden temporary uploads are omitted. |
+| `GET` | `/v1/nas/file?path=FILE` | Download a regular file as `application/octet-stream`. |
+| `PUT` | `/v1/nas/file?path=FILE` | Stream an upload to `FILE` (bounded by the configured NAS quota), replacing an existing regular file. |
+| `DELETE` | `/v1/nas/file?path=PATH[&recursive=1]` | Delete a file, or an empty/non-empty folder when `recursive=1`. |
+| `POST` | `/v1/nas/mkdir` | Create a folder; JSON body `{"path":"folder/sub"}`. |
+
+Errors use the JSON error shape with statuses such as `400` (invalid path, symlink, not a directory, is a directory), `401` (unauthorized), `403` (NAS disabled on this device), `404` (not found), `409` (already exists / directory not empty) and `413` (quota exceeded). `DELETE` and `PUT` on `/v1/nas/file` are refused on the root.
+
+Security and concurrency rules:
+
+- Path validation (`nasCleanPath`) rejects NUL and control characters, `..`, backslash traversal, colon/drive-like components, components ending in a dot or space, and the reserved `.tash-upload-*` prefix used for staging/backup files so a client cannot hide files from listings or quota accounting. Symlinks (`os.ModeSymlink`) are refused anywhere in a path, both in the final component and in any parent folder. NAS state exists only while `nas.enabled` is true; otherwise list/upload/download/mkdir/delete return `403` (`info` still reports current usage and quota).
+- A per-canonical-root lock serializes path validation, revalidation and filesystem operations for the TUI, CLI and agent HTTP handlers in this process. Validation is repeated under the lock at commit time, so a path or parent folder swapped for a symlink while an upload is staging is rejected.
+- Uploads take a second per-root quota transaction lock. While staging, data is written to a hidden `.tash-upload-*` temporary file in the destination folder (mode `0600`) using at most the remaining quota plus the size of the file being replaced. At commit the destination and quota are rechecked under the lock, then the temp file is installed with an atomic rename. If the platform refuses a plain replace, the original is renamed to a hidden backup, the new file installed, and the original restored if that fails; the backup is removed only after a successful install. A failed replacement leaves the original intact and reports the backup path if even restoring failed. Concurrent uploads therefore cannot over-commit `quota_bytes`, and no upload can observe or count another's unfinished temp file.
+- Usage scans (`info`, `list`, quota checks) walk the root and propagate any traversal or `Info` error as a failure; an incomplete scan is never presented as reliable accounting or treated as zero usage. Symlink entries encountered during a walk are skipped and not counted.
+- Downloads reopen the file and verify the opened handle against the validated `Lstat` result (`os.SameFile`) before streaming, so a file swapped between validation and open cannot expose a symlink or non-regular file. Client downloads write to a hidden `.tash-download-*` temp file beside the destination and atomically replace it only after a complete copy, preserving an existing destination on failure.
+- Caveat: these guarantees serialize Tash's own local and HTTP operations. Go's portable `os` API is path-based rather than `openat`/handle-relative on every target, so a separate process with write permission inside the NAS folder is outside the per-root lock. Keep the NAS folder owner-only (`0700`, the default).
+
+The default allocation is **10 GiB**, clamped to **1 MiB–10 TiB**; adjust it in Settings, with `a` on the NAS page, or with `tash nas quota`. Client NAS transfers use a 30-minute overall deadline; agent-side NAS uploads are also subject to the 30-second per-read idle deadline described above.
 
 ## Peer discovery
 
@@ -250,8 +277,10 @@ The port must match on both sides (`tashnet.port`, default 47821). If you change
 | Peer shows *different network* | The keys differ. Copy the same key to both devices. |
 | `401 unauthorized` from stats/message/file | Same cause: the keys differ, or the peer rotated its key. |
 | Messages disappear after restart | Messages are in memory only; this is expected. |
-| File upload returns `413` | The file exceeds 4 GiB. |
+| File upload returns `413` | The inbox upload exceeds 4 GiB, or a NAS upload would exceed the peer's quota. |
+| Upload stalls or times out | No body bytes arrived for the 30-second per-read idle deadline, or the client's 30-minute overall transfer deadline elapsed. Partial inbox/NAS temp files are removed; retry on a healthier link. |
 | Agent reachable on `127.0.0.1` but not from peers | The agent is bound to loopback because no Tailscale IP was available. Reconnect Tailscale and restart the agent. |
+| Tailscale is missing or was uninstalled | The dashboard keeps running: the Network page shows Tailscale as unavailable and Tashnet cannot start (it needs a Tailscale IP). Reinstall Tailscale and refresh. |
 | Key changed but peers still fail | Restart the agent on every device so it derives the new token. The TUI's `g` does this automatically. |
 
 ## Threat model in one paragraph

@@ -55,6 +55,7 @@ type Info struct {
 	Load15          float64    `json:"load15"`
 	LoadSupported   bool       `json:"load_supported"`
 	Disks           []DiskInfo `json:"disks,omitempty"`
+	GPU             GPUInfo    `json:"gpu"`
 	NetRx           uint64     `json:"net_rx"`
 	NetTx           uint64     `json:"net_tx"`
 	Warnings        []string   `json:"-"`
@@ -68,6 +69,17 @@ var (
 // Collect returns a best-effort snapshot. Individual failures are recorded in
 // Warnings and do not abort the rest of the collection.
 func Collect(ctx context.Context) Info {
+	return collect(ctx, true)
+}
+
+// CollectQuick returns the lightweight subset used by Tashnet peer stats
+// (uptime, CPU, memory). It skips disks, GPU and network probes so remote
+// stats requests stay fast and responsive even on slow systems.
+func CollectQuick(ctx context.Context) Info {
+	return collect(ctx, false)
+}
+
+func collect(ctx context.Context, full bool) Info {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -122,6 +134,9 @@ func Collect(ctx context.Context) Info {
 	} else {
 		info.Warnings = append(info.Warnings, "memory: "+err.Error())
 	}
+	if !full {
+		return info
+	}
 	if sw, err := mem.SwapMemoryWithContext(ctx); err == nil {
 		info.SwapUsed, info.SwapTotal = sw.Used, sw.Total
 		info.SwapPercent = clampPct(sw.UsedPercent)
@@ -140,6 +155,7 @@ func Collect(ctx context.Context) Info {
 	}
 
 	info.Disks = collectDisks(ctx)
+	info.GPU = collectGPU(ctx)
 	return info
 }
 

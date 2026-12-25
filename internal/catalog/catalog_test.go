@@ -16,8 +16,8 @@ func TestEmbeddedCatalogIntegrity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if len(mgr.Apps) != 30 {
-		t.Fatalf("expected 30 embedded apps, got %d", len(mgr.Apps))
+	if len(mgr.Apps) != 42 {
+		t.Fatalf("expected 42 embedded apps, got %d", len(mgr.Apps))
 	}
 	dockerN, systemN := 0, 0
 	for _, app := range mgr.Apps {
@@ -50,12 +50,64 @@ func TestEmbeddedCatalogIntegrity(t *testing.T) {
 			t.Errorf("Get(%q) is not case-insensitive", app.ID)
 		}
 	}
-	if dockerN < 20 || systemN < 2 {
+	if dockerN != 40 || systemN != 2 {
 		t.Fatalf("unexpected catalog mix: %d docker, %d system", dockerN, systemN)
 	}
-	for _, id := range []string{"tailscale", "pi-hole", "jellyfin", "docker", "syncthing", "ollama", "immich", "home-assistant"} {
+	for _, id := range []string{
+		"tailscale", "pi-hole", "jellyfin", "docker", "syncthing", "ollama", "immich", "home-assistant",
+		"jellyseerr", "photoprism", "paperless-ngx", "stirling-pdf", "actualbudget", "homebox",
+		"node-red", "ntfy", "searxng", "changedetection", "umami", "docmost",
+	} {
 		if _, ok := mgr.Get(id); !ok {
 			t.Errorf("expected app %q in the embedded catalog", id)
+		}
+	}
+}
+
+func TestComposeTemplatesAreWellFormed(t *testing.T) {
+	mgr, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	lineRe := regexp.MustCompile(`^(\s*)(?:[A-Za-z0-9_.-]+:(?: .*)?|- .+)$`)
+	for _, app := range mgr.Apps {
+		if !app.IsDocker() {
+			continue
+		}
+		tpl := app.Compose
+		if strings.Contains(tpl, "\t") {
+			t.Errorf("%s: compose template contains a tab", app.ID)
+		}
+		lines := strings.Split(strings.TrimRight(tpl, "\n"), "\n")
+		if len(lines) < 2 || lines[0] != "name: tash-"+app.ID || lines[1] != "services:" {
+			t.Errorf("%s: compose template should start with name: tash-%s and services:", app.ID, app.ID)
+		}
+		for i, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			indent := len(line) - len(strings.TrimLeft(line, " "))
+			if indent%2 != 0 {
+				t.Errorf("%s: compose line %d has odd indentation: %q", app.ID, i+1, line)
+			}
+			if strings.HasPrefix(trimmed, "- ") && indent == 0 {
+				t.Errorf("%s: compose line %d has a top-level list item: %q", app.ID, i+1, line)
+			}
+			if !lineRe.MatchString(line) {
+				t.Errorf("%s: compose line %d is not a mapping or list entry: %q", app.ID, i+1, line)
+			}
+		}
+		for _, want := range []string{"tash.managed=true", "tash.app=" + app.ID} {
+			if !strings.Contains(tpl, want) {
+				t.Errorf("%s: compose template missing label %s", app.ID, want)
+			}
+		}
+		for _, p := range app.Ports {
+			token := "{{" + p.Key + "}}"
+			if !strings.Contains(tpl, token) {
+				t.Errorf("%s: compose template does not use declared port token %s", app.ID, token)
+			}
 		}
 	}
 }
@@ -157,6 +209,11 @@ func TestSearchCategoriesAndPopular(t *testing.T) {
 			t.Errorf("duplicate category %q", c)
 		}
 		seen[c] = true
+	}
+	for _, want := range []string{"Finance", "Automation"} {
+		if !seen[want] {
+			t.Errorf("expected category %q in %v", want, cats)
+		}
 	}
 }
 

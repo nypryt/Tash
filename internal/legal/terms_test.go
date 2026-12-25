@@ -19,7 +19,7 @@ func TestTermsMarkdownMatches(t *testing.T) {
 
 func TestTermsContent(t *testing.T) {
 	for _, want := range []string{
-		"Nypr Studioz", "Opencode", "Nypr", "Apache License, Version 2.0",
+		"Nypr Studioz", "Opencode", "Nypr", "PolyForm Noncommercial License 1.0.0",
 		"NOT BE LIABLE OR RESPONSIBLE FOR ANY DAMAGE", "AT YOUR OWN RISK",
 	} {
 		if !strings.Contains(Text, want) {

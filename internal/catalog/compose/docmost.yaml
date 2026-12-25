@@ -1,0 +1,45 @@
+name: tash-docmost
+services:
+  docmost:
+    image: docmost/docmost:latest
+    container_name: tash-docmost
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    labels:
+      - "tash.managed=true"
+      - "tash.app=docmost"
+    ports:
+      - "{{web}}:3000"
+    environment:
+      - "TZ={{tz}}"
+      - "APP_URL=http://localhost:{{web}}"
+      - "APP_SECRET=tash-docmost-app-secret-change-me"
+      - "DATABASE_URL=postgresql://docmost:tashdocmost@db:5432/docmost?schema=public"
+      - "REDIS_URL=redis://redis:6379"
+    volumes:
+      - "{{data}}/data:/app/data/storage"
+  db:
+    image: postgres:16-alpine
+    container_name: tash-docmost-db
+    restart: unless-stopped
+    environment:
+      - "POSTGRES_DB=docmost"
+      - "POSTGRES_USER=docmost"
+      - "POSTGRES_PASSWORD=tashdocmost"
+    volumes:
+      - "{{data}}/pgdata:/var/lib/postgresql/data"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U docmost -d docmost"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  redis:
+    image: redis:7-alpine
+    container_name: tash-docmost-redis
+    restart: unless-stopped
+    volumes:
+      - "{{data}}/redis:/data"

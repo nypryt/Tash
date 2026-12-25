@@ -20,7 +20,7 @@ By installing, running, copying, or using the Software, you agree to these Terms
 
 ## 2. License
 
-The Software is licensed under the Apache License, Version 2.0 (see the LICENSE file). These Terms supplement, and do not replace, the Apache License, Version 2.0. If there is a conflict between these Terms and the Apache License, Version 2.0, the Apache License, Version 2.0 governs your rights to the Software.
+The Software is licensed under the PolyForm Noncommercial License 1.0.0 (see the LICENSE.md file). The license permits noncommercial use only and includes strict conditions and termination terms. These Terms supplement, and do not replace, the PolyForm Noncommercial License 1.0.0. If there is a conflict between these Terms and the PolyForm Noncommercial License 1.0.0, the PolyForm Noncommercial License 1.0.0 governs your rights to the Software.
 
 ## 3. "As Is" - No Warranty
 

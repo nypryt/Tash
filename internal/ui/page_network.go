@@ -67,6 +67,13 @@ func (a *App) selectedNetEntry() (netEntry, bool) {
 func (a *App) updateNetwork(msg tea.KeyMsg) tea.Cmd {
 	key := msg.String()
 	entries := a.netEntries()
+	// The device list can shrink at any time (Tailscale stopped, uninstalled,
+	// or a partial status response), so clamp any stale cursor before use.
+	if len(entries) == 0 {
+		a.netCursor = 0
+	} else {
+		a.netCursor = clampInt(a.netCursor, 0, len(entries)-1)
+	}
 	switch key {
 	case "up":
 		if len(entries) > 0 {
@@ -115,6 +122,9 @@ func (a *App) updateNetwork(msg tea.KeyMsg) tea.Cmd {
 			return a.setToast("Tailscale is not connected")
 		}
 		host := e.dev.Host
+		if a.demo {
+			return a.setToast("Demo mode — Tailscale ping is simulated for " + host)
+		}
 		secs := a.cfg.Network.PingTimeoutSeconds
 		if secs <= 0 {
 			secs = 5
@@ -490,8 +500,18 @@ func (a *App) networkTailscalePanel(w, totalH int) []string {
 	bodyH := maxInt(1, totalH-a.boxChromeH())
 	st := a.snap.Tailscale
 	meta := st.StateLabel()
+	entries := a.netEntries()
 	if st.Installed && st.Running {
-		meta = fmt.Sprintf("%d of %d online", st.OnlineCount()+1, len(a.netEntries()))
+		// Count against the rows actually shown. The old OnlineCount()+1
+		// assumed Self was always present and could report "2 of 1 online"
+		// (or "1 of 0") for a partial status with a nil Self.
+		online := 0
+		for _, e := range entries {
+			if e.self || e.dev.Online {
+				online++
+			}
+		}
+		meta = fmt.Sprintf("%d of %d online", online, len(entries))
 	}
 	var body []string
 	fit := func() []string { return a.box("Tailscale", meta, w, true, fitLines(body, bodyH), bodyH) }
@@ -518,12 +538,23 @@ func (a *App) networkTailscalePanel(w, totalH int) []string {
 	}
 
 	// Connected summary.
-	headLeft := boldFG(p.Text).Render(a.trunc("Tailnet "+st.Tailnet, maxInt(8, inner-18)))
+	netName := st.Tailnet
+	if netName == "" {
+		netName = "tailnet"
+	}
+	headLeft := boldFG(p.Text).Render(a.trunc("Tailnet "+netName, maxInt(8, inner-18)))
 	headRight := a.statusPill("Connected", "ok")
 	body = append(body, alignLR(headLeft, headRight, inner))
 	selfLine := "This machine"
 	if st.Self != nil {
-		selfLine = st.Self.Host + " · " + firstDeviceIP(st.Self.IPs)
+		host := st.Self.Host
+		if host == "" {
+			host = "This machine"
+		}
+		selfLine = host
+		if ip := firstDeviceIP(st.Self.IPs); ip != "—" {
+			selfLine += " · " + ip
+		}
 		if st.Self.RelayName != "" {
 			selfLine += " · via " + st.Self.RelayName
 		}
@@ -541,7 +572,6 @@ func (a *App) networkTailscalePanel(w, totalH int) []string {
 	body = append(body, "")
 	body = append(body, a.netTableHeader(inner))
 
-	entries := a.netEntries()
 	if len(entries) == 0 {
 		body = append(body, fg(p.Muted).Render("No devices reported yet."))
 		return fit()
@@ -556,10 +586,11 @@ func (a *App) networkTailscalePanel(w, totalH int) []string {
 		tip = fg(p.Faint).Render(a.trunc(a.txt("p ping · enter details · s message a Tash peer · f send file"), inner))
 		listSpace--
 	}
-	start := windowAround(clampInt(a.netCursor, 0, len(entries)-1), len(entries), listSpace)
+	cursor := clampInt(a.netCursor, 0, len(entries)-1)
+	start := windowAround(cursor, len(entries), listSpace)
 	end := minInt(len(entries), start+listSpace)
 	for i := start; i < end; i++ {
-		body = append(body, a.netRow(entries[i], inner, i == a.netCursor))
+		body = append(body, a.netRow(entries[i], inner, i == cursor))
 	}
 	if tip != "" {
 		body = append(body, tip)

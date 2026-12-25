@@ -76,6 +76,7 @@ const (
 	overlayConfirm
 	overlayPrompt
 	overlayDetail
+	overlayThemeEditor
 )
 
 // installState tracks a catalog operation in flight.
@@ -134,6 +135,7 @@ type App struct {
 	nasInfo    tashnet.NASInfo
 	nasLoaded  bool
 	nasBusy    bool
+	nasReqSeq  uint64
 	nasErr     string
 	nasTarget  int
 	nasPeerKey string
@@ -143,6 +145,10 @@ type App struct {
 	settingsCursor int
 
 	overlay       overlayKind
+	palCache      Palette
+	palCacheName  string
+	palCacheSet   bool
+	themeEdit     themeEditorState
 	paletteInput  string
 	paletteCursor int
 	promptTitle   string
@@ -320,6 +326,7 @@ func (a *App) cyclePage(dir int) tea.Cmd {
 
 func (a *App) applyConfig() {
 	a.cfg.Validate()
+	a.palCacheSet = false
 	a.collector.Cfg = a.cfg
 	if a.plugins != nil {
 		a.plugins.SetConfig(a.cfg)
@@ -624,6 +631,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, tea.Batch(cmds...)
 
 	case nasLoadedMsg:
+		// A response for an older request must not clear the busy flag of a
+		// newer load or overwrite its listing. seq 0 is accepted for manually
+		// constructed messages in tests.
+		if msg.seq != 0 && msg.seq != a.nasReqSeq {
+			return a, nil
+		}
 		a.nasBusy = false
 		if msg.key != a.nasTargetKey() || msg.dir != a.nasDir {
 			return a, nil // stale response for a folder we already left
@@ -652,7 +665,6 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case nasActionMsg:
-		a.nasBusy = false
 		if msg.err != nil {
 			return a, a.setToast(msg.what + " failed: " + nasErrText(msg.err))
 		}
@@ -895,6 +907,8 @@ func (a *App) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		maxScroll := maxInt(0, len(a.detailLines)-a.detailViewport())
 		a.detailScroll = clampInt(a.detailScroll, 0, maxScroll)
+	case overlayThemeEditor:
+		return a, a.updateThemeEditor(msg)
 	}
 	return a, nil
 }
@@ -1023,7 +1037,15 @@ var paletteCommands = []commandItem{
 	{"nas", "Open the Tashnet NAS (shared storage)"},
 	{"plugins", "Open Plugins"},
 	{"settings", "Open Settings"}, {"about", "Open About"},
-	{"refresh", "Refresh all data now"}, {"theme", "Cycle color theme"},
+	{"refresh", "Refresh all data now"}, {"theme", "Cycle color themes"},
+	{"theme editor", "Create a custom true-color theme in the color wheel editor"},
+	{"themes", "Open the custom themes folder"},
+	{"privacy", "Toggle privacy mode (blur sensitive info)"},
+	{"disk c", "Deck disk meter: C: only"},
+	{"disk d", "Deck disk meter: D: only"},
+	{"disk combined", "Deck disk meter: C: and D: combined"},
+	{"disk separate", "Deck disk meter: C: and D: separate"},
+	{"gpu", "Toggle the Deck GPU meter"},
 	{"agent", "Start or stop the local Tashnet agent"},
 	{"key", "Show or generate the Tashnet network key"},
 	{"plugin run", "Run the selected plugin now"},
@@ -1075,6 +1097,30 @@ func (a *App) runCommand(id string) tea.Cmd {
 		return a.requestRefresh(true)
 	case "theme":
 		return a.cycleTheme()
+	case "theme editor":
+		return a.openThemeEditor()
+	case "themes":
+		dir, err := config.ThemesDir()
+		if err != nil {
+			return a.setToast("Themes folder is not available: " + err.Error())
+		}
+		return a.openFolder(dir)
+	case "disk c", "disk d", "disk combined", "disk separate":
+		mode := strings.TrimPrefix(id, "disk ")
+		a.cfg.Display.DiskMode = mode
+		return a.settingsChanged("Disk display: " + config.DiskModeLabel(mode))
+	case "gpu":
+		return a.toggleSetting("display_gpu")
+	case "privacy":
+		a.cfg.Privacy.Enabled = !a.cfg.Privacy.Enabled
+		if a.cfg.Privacy.Enabled && !a.cfg.Privacy.AnyField() {
+			a.cfg.Privacy = config.DefaultPrivacy()
+			a.cfg.Privacy.Enabled = true
+		}
+		if a.cfg.Privacy.Enabled {
+			return a.settingsChanged("Privacy mode On — sensitive info blurred")
+		}
+		return a.settingsChanged("Privacy mode Off")
 	case "agent":
 		return a.toggleAgent()
 	case "key":
@@ -1100,7 +1146,7 @@ func (a *App) runCommand(id string) tea.Cmd {
 }
 
 func (a *App) cycleTheme() tea.Cmd {
-	themes := config.Themes
+	themes := ThemeNames()
 	idx := 0
 	for i, t := range themes {
 		if t == a.cfg.Theme {
@@ -1108,7 +1154,13 @@ func (a *App) cycleTheme() tea.Cmd {
 			break
 		}
 	}
-	a.cfg.Theme = themes[(idx+1)%len(themes)]
+	a.cfg.Theme = "" 
+	if len(themes) > 0 {
+		a.cfg.Theme = themes[(idx+1)%len(themes)]
+	}
+	if a.cfg.Theme == "" {
+		a.cfg.Theme = "aurora"
+	}
 	a.applyConfig()
 	if err := a.saveConfig(); err != nil {
 		return a.setToast("Theme: " + a.cfg.Theme + " (not saved: " + err.Error() + ")")
@@ -1124,6 +1176,22 @@ func reservedBinding(k string) bool {
 
 func (a *App) commitPrompt(action, value string) tea.Cmd {
 	switch {
+	case action == "save_theme":
+		name := normalizeThemeName(value)
+		if name == "" {
+			return a.setToast("Theme name is empty — use lowercase letters, digits, - or _")
+		}
+		if isBuiltinTheme(name) {
+			return a.setToast("Theme name \"" + name + "\" is reserved for a built-in theme")
+		}
+		path, err := config.SaveCustomTheme(name, a.themeEdit.hex(), nil)
+		if err != nil {
+			return a.setToast("Could not save theme: " + err.Error())
+		}
+		a.cfg.Theme = name
+		a.palCacheSet = false
+		cmd := a.settingsChanged("Theme saved: " + name + " → " + path)
+		return cmd
 	case action == "set_clock_timezone":
 		tz := strings.TrimSpace(value)
 		if strings.EqualFold(tz, "system") || strings.EqualFold(tz, "local") {

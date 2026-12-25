@@ -195,7 +195,7 @@ func TestNASLocalQuota(t *testing.T) {
 func TestNASLocalRejectsTraversalAndDisabled(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.NAS = config.NAS{Enabled: true, QuotaBytes: config.MinNASQuotaBytes}
-	bad := []string{"/../escape", "..", "/a/../../b", "/a/./../../b", "C:/Windows", "/a:b", "/trailing.", "/nul\x00byte", strings.Repeat("x", 5000)}
+	bad := []string{"/../escape", "..", "/a/../../b", "/a/./../../b", "C:/Windows", "/a:b", "/trailing.", "/nul\x00byte", "/.tash-upload-evil", "/dir/.tash-upload-old-1", strings.Repeat("x", 5000)}
 	for _, p := range bad {
 		if _, err := LocalNASUpload(cfg, p, strings.NewReader("x")); err == nil {
 			t.Errorf("LocalNASUpload accepted bad path %q", p)

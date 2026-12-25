@@ -6,9 +6,11 @@
 #   make vet     go vet ./...
 #   make fmt     go fmt ./...
 #   make run     go run ./cmd/tash --demo
+#   make validate verify dist/ release artifacts (after make cross)
 #   make clean   remove dist/ and bin/
 
-VERSION ?= 1.2.1
+# Version is read from the single authoritative VERSION file at the root.
+VERSION ?= $(shell tr -d ' \t\r\n' < VERSION)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 
@@ -20,7 +22,7 @@ LDFLAGS := -s -w \
 	-X tash.dev/tash/internal/version.Commit=$(COMMIT) \
 	-X tash.dev/tash/internal/version.Date=$(DATE)
 
-.PHONY: all build cross test vet fmt run clean help
+.PHONY: all build cross test vet fmt run validate clean help
 
 all: build
 
@@ -44,8 +46,11 @@ fmt:
 run:
 	go run ./cmd/tash --demo
 
+validate:
+	go run ./scripts/validate-release -dist dist
+
 clean:
 	rm -rf dist bin
 
 help:
-	@echo "Targets: build cross test vet fmt run clean"
+	@echo "Targets: build cross test vet fmt run validate clean"

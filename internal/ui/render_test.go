@@ -236,12 +236,12 @@ func TestRenderPageContent(t *testing.T) {
 		"deck":     {"Deck", "DEMO", "aurora-node", "Quick Actions", "Plugin Widgets", "Tashnet", "Docker"},
 		"network":  {"Network", "Tailscale", "Tashnet", "aurora-node", "Network tn-"},
 		"docker":   {"Docker", "Docker Engine", "Containers", "Stacks", "Images"},
-		"catalog":  {"Catalog", "30 of 30 apps", "Tailscale", "Jellyfin", "Pi-hole"},
+		"catalog":  {"Catalog", "42 of 42 apps", "Tailscale", "Jellyfin", "Pi-hole"},
 		"map":      {"Map", "Device Map", "zoom", "Map Points"},
 		"nas":      {"NAS", "Tashnet NAS", "SHARED SPACE", "Local NAS", "backups", "home-backup.tar.gz", "used of", "Quota"},
 		"plugins":  {"Plugins", "Plugin"},
 		"settings": {"Settings", "APPEARANCE", "Theme"},
-		"about":    {"About", "Copyright", "Nypr Studioz", "Opencode", "Nypr", "Apache", "Terms", "All rights", "reserved.", version.Short(), version.License, "TASH"},
+		"about":    {"About", "Copyright", "Nypr Studioz", "Opencode", "Nypr", "PolyForm Noncommercial", "Terms", "All rights", "reserved.", version.Short(), version.License, "TASH"},
 	}
 	for _, page := range PageList() {
 		out := ansi.Strip(RenderDemo(cfg, page, 120, 36))
@@ -284,7 +284,7 @@ func TestHiddenModuleFallsBackToDeck(t *testing.T) {
 	cfg.Modules.Catalog = false
 	cfg.Modules.Docker = false
 	out := ansi.Strip(RenderDemo(cfg, "catalog", 120, 36))
-	if strings.Contains(out, "30 of 30 apps") {
+	if strings.Contains(out, "42 of 42 apps") {
 		t.Error("hidden catalog page should not be rendered")
 	}
 	if !strings.Contains(out, "Deck") || !strings.Contains(out, "Quick Actions") {

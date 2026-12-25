@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -9,8 +10,10 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
+	"tash.dev/tash/internal/config"
 	"tash.dev/tash/internal/docker"
 	"tash.dev/tash/internal/platform"
+	"tash.dev/tash/internal/sysinfo"
 	"tash.dev/tash/internal/tailscale"
 	"tash.dev/tash/internal/tashnet"
 )
@@ -313,6 +316,234 @@ func (a *App) systemCardMeta() string {
 	return sys.Arch
 }
 
+// sanitizePercent folds NaN/Inf to zero and clamps into the 0..100 range so
+// gauges never see values that cannot be drawn.
+func sanitizePercent(v float64) float64 {
+	switch {
+	case math.IsNaN(v):
+		return 0
+	case math.IsInf(v, 1):
+		return 100
+	case math.IsInf(v, -1):
+		return 0
+	}
+	return clampFloat(v, 0, 100)
+}
+
+// gpuBlockLines renders the GPU meter: availability notice, or label with the
+// GPU name (truncated to fit), utilization, VRAM and a threshold-colored gauge.
+func (a *App) gpuBlockLines(gpu sysinfo.GPUInfo, w int) []string {
+	p := a.palette()
+	if !gpu.Available {
+		return []string{a.styleMuted(a.trunc("GPU  no supported GPU detected", w))}
+	}
+	pct := sanitizePercent(gpu.Percent)
+	pctStr := fmt.Sprintf("%.1f%%", pct)
+	name := strings.TrimSpace(gpu.Name)
+	if name == "" {
+		name = strings.TrimSpace(gpu.Vendor)
+	}
+	vramStr := ""
+	if gpu.MemTotal > 0 {
+		vramStr = fmt.Sprintf("%s / %s", humanBytes(gpu.MemUsed), humanBytes(gpu.MemTotal))
+	}
+	// "GPU  <name>  <pct>  <vram>"; keep percent/VRAM visible and truncate only
+	// the name when the card is narrow.
+	fixedW := len("GPU") + 2 + ansi.StringWidth(pctStr)
+	if vramStr != "" {
+		fixedW += 2 + ansi.StringWidth(vramStr)
+	}
+	nameW := 0
+	if name != "" && w-fixedW-2 >= 1 {
+		nameW = w - fixedW - 2
+	}
+	plainName := ""
+	if nameW > 0 {
+		plainName = a.trunc(name, nameW)
+	}
+	var sb strings.Builder
+	sb.WriteString(boldFG(p.Accent).Render("GPU"))
+	if plainName != "" {
+		sb.WriteString("  ")
+		sb.WriteString(fg(p.Text).Render(plainName))
+	}
+	sb.WriteString("  ")
+	sb.WriteString(boldFG(p.Text).Render(pctStr))
+	if vramStr != "" {
+		sb.WriteString("  ")
+		sb.WriteString(fg(p.Muted).Render(vramStr))
+	}
+	label := hardClip(sb.String(), w)
+	return []string{label, a.gauge(pct, w, a.gaugeColor(pct))}
+}
+
+// diskMountKey normalizes a mount point for matching: drive letters collapse
+// to "C:"/"D:" (case-insensitive), other mounts are trimmed.
+func diskMountKey(mount string) string {
+	m := strings.ToUpper(strings.TrimSpace(mount))
+	if len(m) >= 2 && m[1] == ':' {
+		return m[:2]
+	}
+	return m
+}
+
+func diskLabel(d sysinfo.DiskInfo) string {
+	key := diskMountKey(d.Mount)
+	if len(key) == 2 && key[1] == ':' {
+		return key
+	}
+	if m := strings.TrimSpace(d.Mount); m != "" {
+		return m
+	}
+	return "disk"
+}
+
+func findDriveDisk(disks []sysinfo.DiskInfo, letter string) (sysinfo.DiskInfo, bool) {
+	want := strings.ToUpper(letter) + ":"
+	for _, d := range disks {
+		if diskMountKey(d.Mount) == want {
+			return d, true
+		}
+	}
+	return sysinfo.DiskInfo{}, false
+}
+
+func findRootDisk(disks []sysinfo.DiskInfo) (sysinfo.DiskInfo, bool) {
+	for _, d := range disks {
+		if strings.TrimSpace(d.Mount) == "/" {
+			return d, true
+		}
+	}
+	return sysinfo.DiskInfo{}, false
+}
+
+// selectCDisk picks the C: drive, then "/" on Unix-like systems, then the
+// first reported disk so the default mode still shows something useful.
+func selectCDisk(disks []sysinfo.DiskInfo) (sysinfo.DiskInfo, bool) {
+	if d, ok := findDriveDisk(disks, "C"); ok {
+		return d, true
+	}
+	if d, ok := findRootDisk(disks); ok {
+		return d, true
+	}
+	if len(disks) > 0 {
+		return disks[0], true
+	}
+	return sysinfo.DiskInfo{}, false
+}
+
+type deckDisk struct {
+	label string
+	info  sysinfo.DiskInfo
+}
+
+// selectDiskPair resolves the C: and D: drives for combined/separate modes.
+// On non-Windows hosts without drive letters, fall back to the first two
+// reported mounts so the demo and Unix systems still show disks.
+func selectDiskPair(disks []sysinfo.DiskInfo) (c, d *deckDisk) {
+	if cd, ok := findDriveDisk(disks, "C"); ok {
+		c = &deckDisk{label: "C:", info: cd}
+	}
+	if dd, ok := findDriveDisk(disks, "D"); ok {
+		d = &deckDisk{label: "D:", info: dd}
+	}
+	if c == nil && d == nil && !platform.IsWindows() {
+		if len(disks) > 0 {
+			c = &deckDisk{label: diskLabel(disks[0]), info: disks[0]}
+		}
+		if len(disks) > 1 {
+			d = &deckDisk{label: diskLabel(disks[1]), info: disks[1]}
+		}
+	}
+	return c, d
+}
+
+func diskPercent(d sysinfo.DiskInfo) float64 {
+	p := d.Percent
+	if math.IsNaN(p) || math.IsInf(p, 0) || p < 0 || p > 100 || (p == 0 && d.Used > 0 && d.Total > 0) {
+		if d.Total > 0 {
+			p = float64(d.Used) / float64(d.Total) * 100
+		} else {
+			p = 0
+		}
+	}
+	return sanitizePercent(p)
+}
+
+func (a *App) diskGaugeLines(label string, d sysinfo.DiskInfo, w int) []string {
+	p := a.palette()
+	pct := diskPercent(d)
+	left := boldFG(p.Accent).Render("Disk " + label)
+	var right string
+	if d.Total > 0 {
+		right = fmt.Sprintf("%s / %s  %.0f%%", humanBytes(d.Used), humanBytes(d.Total), pct)
+	} else {
+		right = fmt.Sprintf("%.0f%%", pct)
+	}
+	return []string{
+		alignLR(left, fg(p.Muted).Render(right), w),
+		a.gauge(pct, w, a.gaugeColor(pct)),
+	}
+}
+
+func (a *App) diskLines(mode string, disks []sysinfo.DiskInfo, w int) []string {
+	unavailable := func() []string {
+		return []string{a.styleMuted(a.trunc("Disk  unavailable (no disks detected)", w))}
+	}
+	switch mode {
+	case "d":
+		if d, ok := findDriveDisk(disks, "D"); ok {
+			return a.diskGaugeLines("D:", d, w)
+		}
+		return []string{a.styleMuted(a.trunc("D:  drive not found", w))}
+	case "combined":
+		c, d := selectDiskPair(disks)
+		if c == nil && d == nil {
+			return unavailable()
+		}
+		label := ""
+		var combined sysinfo.DiskInfo
+		switch {
+		case c != nil && d != nil:
+			if c.label == "C:" && d.label == "D:" {
+				label = "C:+D:"
+			} else {
+				label = config.DiskModeLabel("combined")
+			}
+			combined.Used = c.info.Used + d.info.Used
+			combined.Total = c.info.Total + d.info.Total
+			if combined.Total > 0 {
+				combined.Percent = float64(combined.Used) / float64(combined.Total) * 100
+			}
+		case c != nil:
+			label = c.label
+			combined = c.info
+		default:
+			label = d.label
+			combined = d.info
+		}
+		return a.diskGaugeLines(label, combined, w)
+	case "separate":
+		c, d := selectDiskPair(disks)
+		var out []string
+		if c != nil {
+			out = append(out, a.diskGaugeLines(c.label, c.info, w)...)
+		}
+		if d != nil {
+			out = append(out, a.diskGaugeLines(d.label, d.info, w)...)
+		}
+		if len(out) == 0 {
+			return unavailable()
+		}
+		return out
+	default: // "c" and any unknown mode fall back to the C: display.
+		if d, ok := selectCDisk(disks); ok {
+			return a.diskGaugeLines(diskLabel(d), d, w)
+		}
+		return unavailable()
+	}
+}
+
 func (a *App) systemCardBody(w int) []string {
 	p := a.palette()
 	sys := a.snap.Sys
@@ -337,40 +568,40 @@ func (a *App) systemCardBody(w int) []string {
 	if sys.WSL {
 		line2 += " · WSL"
 	}
-	b = append(b, fg(p.Muted).Render(a.trunc(line2, w)))
+	b = append(b, fg(p.Muted).Render(a.trunc(a.txt(line2), w)))
 	b = append(b, "")
 
 	sparkW := 0
-	if w >= 42 {
+	if a.cfg.Display.ShowSparklines && w >= 42 {
 		sparkW = 14
 	}
 	// CPU
-	cpuPct := fmt.Sprintf("%.1f%%", clampFloat(sys.CPUPercent, 0, 100))
-	cpuLeft := boldFG(p.Primary).Render("CPU") + "  " + boldFG(p.Text).Render(cpuPct)
+	cpuPct := sanitizePercent(sys.CPUPercent)
+	cpuPctText := fmt.Sprintf("%.1f%%", cpuPct)
+	cpuLeft := boldFG(p.Primary).Render("CPU") + "  " + boldFG(p.Text).Render(cpuPctText)
 	cpuSpark := ""
 	if sparkW > 0 {
 		cpuSpark = a.sparkline(a.hist.CPU, sparkW, p.Primary)
 	}
 	b = append(b, alignLR(cpuLeft, cpuSpark, w))
-	b = append(b, a.gauge(sys.CPUPercent, w, a.gaugeColor(sys.CPUPercent)))
+	b = append(b, a.gauge(cpuPct, w, a.gaugeColor(cpuPct)))
+	// GPU (directly under CPU, before memory)
+	if a.cfg.Display.ShowGPU {
+		b = append(b, a.gpuBlockLines(sys.GPU, w)...)
+	}
 	// Memory
-	memPct := fmt.Sprintf("%.1f%%", clampFloat(sys.MemPercent, 0, 100))
-	memLeft := boldFG(p.Secondary).Render("MEM") + "  " + boldFG(p.Text).Render(memPct) +
+	memPct := sanitizePercent(sys.MemPercent)
+	memPctText := fmt.Sprintf("%.1f%%", memPct)
+	memLeft := boldFG(p.Secondary).Render("MEM") + "  " + boldFG(p.Text).Render(memPctText) +
 		fg(p.Muted).Render(fmt.Sprintf("  %s / %s", humanBytes(sys.MemUsed), humanBytes(sys.MemTotal)))
 	memSpark := ""
 	if sparkW > 0 {
 		memSpark = a.sparkline(a.hist.Mem, sparkW, p.Secondary)
 	}
 	b = append(b, alignLR(memLeft, memSpark, w))
-	b = append(b, a.gauge(sys.MemPercent, w, a.gaugeColor(sys.MemPercent)))
+	b = append(b, a.gauge(memPct, w, a.gaugeColor(memPct)))
 	// Disk
-	if len(sys.Disks) > 0 {
-		d := sys.Disks[0]
-		label := fmt.Sprintf("Disk %s", d.Mount)
-		right := fmt.Sprintf("%s / %s  %.0f%%", humanBytes(d.Used), humanBytes(d.Total), d.Percent)
-		b = append(b, alignLR(boldFG(p.Accent).Render(label), fg(p.Muted).Render(right), w))
-		b = append(b, a.gauge(d.Percent, w, a.gaugeColor(d.Percent)))
-	}
+	b = append(b, a.diskLines(a.cfg.Display.DiskMode, sys.Disks, w)...)
 	// Network rates
 	rx, tx := 0.0, 0.0
 	if n := len(a.hist.NetRx); n > 0 {
@@ -380,11 +611,15 @@ func (a *App) systemCardBody(w int) []string {
 		tx = a.hist.NetTx[n-1]
 	}
 	var netLine string
-	if rx > 0 || tx > 0 {
+	if a.cfg.Display.ShowNetRates && (rx > 0 || tx > 0) {
 		netLine = boldFG(p.Good).Render(a.sym("↓", "v")+" "+humanRate(rx)) + "  " +
 			boldFG(p.Primary).Render(a.sym("↑", "^")+" "+humanRate(tx))
 	} else {
-		netLine = fg(p.Muted).Render(fmt.Sprintf("Net total %s in · %s out", humanBytes(sys.NetRx), humanBytes(sys.NetTx)))
+		total := fmt.Sprintf("Net total %s in · %s out", humanBytes(sys.NetRx), humanBytes(sys.NetTx))
+		netLine = fg(p.Muted).Render(a.trunc(a.txt(total), w))
+	}
+	if ansi.StringWidth(netLine) > w {
+		netLine = hardClip(netLine, w)
 	}
 	b = append(b, netLine)
 	return trimTrailingBlank(b)

@@ -74,13 +74,19 @@ func TestVerifyTermsAccepted(t *testing.T) {
 }
 
 func TestAcceptTermsInputs(t *testing.T) {
-	for _, input := range []string{"YES\n", "yes\r\n", "YES", " YES \r\n"} {
+	for _, input := range []string{
+		"y\n", "Y", "yes\n", "YES\r\n", " Yes \r\n", "yep\n", "yea\n", "yeah\n",
+		"sure\n", "Accept\n", "ACCEPTED\n", "ok\n", "I agree\n", "affirmative\n",
+	} {
 		var out strings.Builder
 		if err := acceptTerms(false, strings.NewReader(input), &out); err != nil {
 			t.Errorf("acceptTerms(%q): %v", input, err)
 		}
+		if !strings.Contains(out.String(), "[y/N]") {
+			t.Errorf("acceptTerms(%q) prompt = %q, want [y/N]", input, out.String())
+		}
 	}
-	for _, input := range []string{"", "no\n", "y\n", "YES NO\n"} {
+	for _, input := range []string{"", "\n", "\r\n", "no\n", "n\n", "nope\n", "YES NO\n", "yess\n", "maybe\n", "0\n"} {
 		var out strings.Builder
 		if err := acceptTerms(false, strings.NewReader(input), &out); err == nil {
 			t.Errorf("acceptTerms(%q) should have been declined", input)

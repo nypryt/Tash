@@ -1,0 +1,15 @@
+name: tash-homebox
+services:
+  homebox:
+    image: ghcr.io/sysadminsmedia/homebox:latest
+    container_name: tash-homebox
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=homebox"
+    ports:
+      - "{{web}}:7745"
+    environment:
+      - "TZ={{tz}}"
+    volumes:
+      - "{{data}}/data:/data"

@@ -1,6 +1,6 @@
 # App Catalog
 
-Tash ships with an embedded catalog of **30** self-hosted apps: **28 Docker Compose stacks** and **2 native system apps**. The catalog, its metadata and every Compose template are compiled into the binary. Tash never fetches a catalog from the network, so browsing and installing work offline (images still need to be pulled by Docker, and native plans use your package manager).
+Tash ships with an embedded catalog of **42** self-hosted apps: **40 Docker Compose stacks** and **2 native system apps**. The catalog, its metadata and every Compose template are compiled into the binary. Tash never fetches a catalog from the network, so browsing and installing work offline (images still need to be pulled by Docker, and native plans use your package manager).
 
 The **Catalog** page lists the apps with search, category filters, details and Compose previews. Docker apps install as ordinary Compose projects you could manage by hand afterwards; system apps run a per-OS plan in your terminal.
 
@@ -12,16 +12,18 @@ Categories appear in this order in the Catalog page and in `tash catalog categor
 | --- | --- | --- |
 | Essentials | 2 | Tailscale, Docker |
 | Dev | 4 | Portainer, Gitea, code-server, Dockge |
-| Network | 3 | Pi-hole, AdGuard Home, Nginx Proxy Manager |
-| Files | 3 | Syncthing, Nextcloud, File Browser |
-| Media | 3 | Jellyfin, Navidrome, Immich |
-| Monitoring | 5 | Uptime Kuma, Grafana, Prometheus, Netdata, Dozzle |
-| Home | 2 | Home Assistant, Mealie |
+| Network | 4 | Pi-hole, AdGuard Home, Nginx Proxy Manager, SearXNG |
+| Files | 4 | Syncthing, Nextcloud, File Browser, Paperless-ngx |
+| Media | 5 | Jellyfin, Navidrome, Immich, Jellyseerr, PhotoPrism |
+| Monitoring | 6 | Uptime Kuma, Grafana, Prometheus, Netdata, Dozzle, Umami |
+| Home | 3 | Home Assistant, Mealie, HomeBox |
 | Security | 1 | Vaultwarden |
-| Productivity | 2 | IT Tools, Excalidraw |
+| Productivity | 4 | IT Tools, Excalidraw, Stirling PDF, Docmost |
 | AI | 2 | Ollama, Open WebUI |
 | Backup | 2 | Duplicati, Watchtower |
 | Games | 1 | Minecraft Server |
+| Finance | 1 | Actual Budget |
+| Automation | 3 | Node-RED, ntfy, changedetection.io |
 
 ### Full list
 
@@ -59,6 +61,18 @@ Host ports are the values Tash writes into the generated Compose file. Web UI li
 | `duplicati` | Duplicati | Backup | docker | 8200 (web) | http://localhost:8200 |
 | `watchtower` | Watchtower | Backup | docker | — | — |
 | `minecraft` | Minecraft Server | Games | docker | 25565 (game) | — |
+| `jellyseerr` | Jellyseerr | Media | docker | 5055 (web) | http://localhost:5055 |
+| `photoprism` | PhotoPrism | Media | docker | 2342 (web) | http://localhost:2342 |
+| `paperless-ngx` | Paperless-ngx | Files | docker | 8000 (web) | http://localhost:8000 |
+| `stirling-pdf` | Stirling PDF | Productivity | docker | 8090 (web) | http://localhost:8090 |
+| `actualbudget` | Actual Budget | Finance | docker | 5006 (web) | http://localhost:5006 |
+| `homebox` | HomeBox | Home | docker | 7745 (web) | http://localhost:7745 |
+| `node-red` | Node-RED | Automation | docker | 1880 (web) | http://localhost:1880 |
+| `ntfy` | ntfy | Automation | docker | 2586 (web) | http://localhost:2586 |
+| `searxng` | SearXNG | Network | docker | 8888 (web) | http://localhost:8888 |
+| `changedetection` | changedetection.io | Automation | docker | 5000 (web) | http://localhost:5000 |
+| `umami` | Umami | Monitoring | docker | 3005 (web) | http://localhost:3005 |
+| `docmost` | Docmost | Productivity | docker | 3006 (web) | http://localhost:3006 |
 
 Popular picks (`tailscale`, `docker`, `portainer`, `pi-hole`, `syncthing`, `jellyfin`, `immich`, `uptime-kuma`, `home-assistant`, `ollama`) sort first in search results. Each app also carries notes shown in the details view — default logins to change, where data lives, DNS port choices, and OS quirks. For example, Pi-hole uses host port 8053 for DNS so it does not collide with a local resolver, and the Immich/Nextcloud stacks include their databases.
 
@@ -276,6 +290,6 @@ Both are embedded at build time (`//go:embed catalog.json` and `//go:embed compo
 - Compose templates may use `data`, `tz`, `puid`, `pgid`, `name`, `app` and the app's own port keys; `webui` may use only port keys.
 - Tags, icon, notes, requires and popular are optional. New categories appear automatically in the order they first occur in `catalog.json`.
 
-`TestEmbeddedCatalogIntegrity` in `internal/catalog/catalog_test.go` asserts there are 30 apps, that each Docker app's template exists and is embedded verbatim, that each system app has plans for Windows, macOS and Linux, and that port placeholders render. Update that test if you intentionally change the catalog size.
+`TestEmbeddedCatalogIntegrity` in `internal/catalog/catalog_test.go` asserts there are 42 apps, that each Docker app's template exists and is embedded verbatim, that each system app has plans for Windows, macOS and Linux, and that port placeholders render. Update that test if you intentionally change the catalog size.
 
 For a system app, set `"kind": "system"`, omit `compose`/`webui`/`ports`, and provide `detect`, `install` and `uninstall` maps keyed by `windows`, `darwin` and `linux` (with `linux` reused for `freebsd`).

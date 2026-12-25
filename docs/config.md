@@ -53,10 +53,30 @@ The root is created with owner-only permissions (`0700`). `config.json` is writt
   "animations": true,
   "use_unicode": true,
   "show_borders": true,
+  "show_gradient": true,
+  "show_host": true,
+  "show_footer_hints": true,
   "show_clock": true,
   "clock_format": "Mon 15:04:05",
   "refresh_seconds": 5,
   "auto_hide_unused": true,
+  "display": {
+    "disk_mode": "c",
+    "show_gpu": true,
+    "show_sparklines": true,
+    "show_net_rates": true
+  },
+  "privacy": {
+    "enabled": false,
+    "email": true,
+    "hostnames": true,
+    "locations": true,
+    "ips": true,
+    "paths": true,
+    "network": true,
+    "files": true,
+    "plugins": true
+  },
   "modules": {
     "docker": true,
     "tailscale": true,
@@ -131,7 +151,7 @@ The root is created with owner-only permissions (`0700`). `config.json` is writt
 }
 ```
 
-Optional keys are omitted when empty: `terms_version`, `clock_timezone`, `tashnet.key`, `tashnet.inbox`, `nas.directory`, `plugins.directory`, `locations`, `disabled_plugins` and `plugin_config`.
+Optional keys are omitted when empty: `terms_version`, `clock_timezone`, `tashnet.key`, `tashnet.inbox`, `nas.directory`, `plugins.directory`, `plugins.inherit_env` (omitted when `false`), `locations`, `disabled_plugins` and `plugin_config`.
 
 ## Field reference
 
@@ -141,11 +161,16 @@ Optional keys are omitted when empty: `terms_version`, `clock_timezone`, `tashne
 | --- | --- | --- | --- |
 | `version` | number | `2` | Config schema version. Version 1 files are migrated to 2 and keep the NAS module enabled. |
 | `terms_accepted` / `terms_version` | bool / string | `false` / absent | Set by `tash terms --accept` (and the installers). The dashboard requires accepted Terms before first use. |
-| `theme` | string | `"aurora"` | One of `aurora`, `nord`, `gruvbox`, `dracula`, `solarized`, `mono`. Anything else becomes `aurora`. |
+| `theme` | string | `"aurora"` | One of the built-in themes (`aurora`, `nord`, `gruvbox`, `dracula`, `solarized`, `mono`) or the name of a valid custom theme JSON file saved in the `themes/` folder. Anything else becomes `aurora`. |
 | `compact` | bool | `false` | Removes inner padding from panels. |
 | `animations` | bool | `true` | Animated spinner while refreshing, installing or running plugins. Turn off for a still dashboard. |
 | `use_unicode` | bool | `true` | Unicode box drawing and monochrome symbols. Set `false` for strict ASCII terminals; `--ascii` does the same for one run. |
 | `show_borders` | bool | `true` | Titled panel borders. `false` reclaims two rows per panel. |
+| `show_gradient` | bool | `true` | Blend between theme colors on the header wordmark, About banner and footer accents. `false` uses flat single-color accents. |
+| `show_host` | bool | `true` | Show this computer's hostname on the right side of the header when the terminal is wide enough. |
+| `show_footer_hints` | bool | `true` | Show context-sensitive key hints along the bottom row. `false` hides them; toasts still appear. |
+| `display` | object | see defaults | Deck display controls: disk mode, GPU meter, sparklines and network rates; see below. |
+| `privacy` | object | enabled `false`, all blur categories `true` | Privacy mode and per-category blur controls; see below. |
 | `show_clock` | bool | `true` | Clock in the header. |
 | `clock_format` | string | `"Mon 15:04:05"` | Go time layout for the header clock. Empty resets to the default. Built-in Settings presets: `Mon 15:04:05`, `15:04:05`, `3:04:05 PM`, `Mon 02 Jan 15:04`, `2006-01-02 15:04:05`. |
 | `clock_timezone` | string | absent (`System`) | IANA timezone for the header clock, for example `Europe/Stockholm`, `America/New_York` or `UTC`. Empty uses the computer's local time. An unknown zone is dropped back to System. |
@@ -163,6 +188,31 @@ Optional keys are omitted when empty: `terms_version`, `clock_timezone`, `tashne
 | `locations` | object | `{}` | Manual map locations keyed by device name, MagicDNS name, Tailscale ID or IP. |
 | `disabled_plugins` | array | `[]` | Plugin IDs that are disabled. The Plugins page and Settings update this list. |
 | `plugin_config` | object | `{}` | Arbitrary per-plugin JSON passed to the plugin on stdin as `config`. |
+
+### `display`
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `disk_mode` | string | `"c"` | Which drives the Deck System card shows: `c` (C: only), `d` (D: only), `combined` (C: and D: added into one usage meter) or `separate` (one meter for each drive). Non-Windows systems and hosts without the requested drive fall back gracefully. Invalid values reset to `c`. |
+| `show_gpu` | bool | `true` | Show the GPU utilization meter directly under the CPU meter, with VRAM when reported. Missing GPUs or tools show a short unavailable notice and never fail snapshot collection. |
+| `show_sparklines` | bool | `true` | Draw compact history sparklines next to CPU and memory readings on wide enough cards. |
+| `show_net_rates` | bool | `true` | Show live receive/transmit rates on the System card; when off, total bytes are shown instead. |
+
+### `privacy`
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | Turns privacy mode on. Sensitive values are redacted across every page, overlay and detail view, and a `PRIVATE` badge appears in the header. Toggle quickly with `:privacy`. |
+| `email` | bool | `true` | Mask email addresses. |
+| `hostnames` | bool | `true` | Mask hostnames, device names and node names. |
+| `locations` | bool | `true` | Mask city, region, country and relay locations. |
+| `ips` | bool | `true` | Mask IPv4 and IPv6 addresses. |
+| `paths` | bool | `true` | Mask filesystem paths (config, data, plugin, NAS and home folders). |
+| `network` | bool | `true` | Mask network names, tailnet identifiers and Tashnet keys/network IDs. |
+| `files` | bool | `true` | Mask file and folder names in NAS listings and transfers. |
+| `plugins` | bool | `true` | Mask plugin names, descriptions and widget output. |
+
+When `privacy.enabled` is `true` but every blur category is `false`, validation fails safe and turns all categories on so nothing leaks.
 
 ### `modules`
 
@@ -219,6 +269,8 @@ Global and NAS page shortcuts can be rebound in Settings → Key Bindings. Value
 | `quota_bytes` | `10737418240` (10 GiB) | Shared-space allocation across files stored in the NAS folder, clamped to **1 MiB–10 TiB**. The `tash nas quota` command and NAS page accept friendly sizes such as `10G`, `512M`, `2T`; bare numbers are GiB. |
 | `directory` | absent (`<root>/nas`) | Optional NAS folder override. Empty restores the default. |
 
+NAS files and folders are revalidated under a lock shared by every local operation on the same canonical NAS root (TUI, CLI and agent HTTP requests). Sharing traversal is rejected: `..`, control characters, colon/drive-like names, trailing dots/spaces and the reserved `.tash-upload-*` staging prefix are invalid, and symbolic links anywhere in a path are refused. Uploads are staged to hidden temporary files, checked against the quota together with any file they replace, and committed with an atomic rename; if the platform refuses a direct replace, the original is moved aside to a temporary backup, restored on failure, and only removed after the new file is installed. Concurrent uploads cannot exceed `quota_bytes`. Usage scans propagate filesystem errors and fail closed — an incomplete scan is never reported as reliable usage or treated as zero usage for quota decisions. Downloads verify the opened handle and write to a temporary file before replacing the destination, so a failed download preserves any existing local file. `tash nas info` and `tash nas ls` report scan errors instead of silently under-counting.
+
 ### `deck`
 
 | Key | Default | Notes |
@@ -271,6 +323,7 @@ The key is stored only in your local config. It is redacted by `tash config show
 | `directory` | `<root>/plugins` | Folder containing one sub-folder per plugin. Empty restores the default. |
 | `timeout_seconds` | `15` | Default timeout for manifests that do not set `timeout`, clamped to **2–120**. |
 | `auto_run` | `true` | Run due plugins automatically during refresh. When off, plugins run only on demand (`o` or `tash plugins run`). |
+| `inherit_env` | `false` | Pass Tash's full host environment to plugin processes. Default `false` gives plugins a small allowlisted base environment plus `TASH_*` and manifest `env` values; `true` inherits the complete host environment. This limits accidental environment leakage only — plugins are never sandboxed and always run with your user privileges. |
 
 `disabled_plugins` is the list of plugin IDs turned off with Space/e on the Plugins page. `plugin_config` is passed through untouched:
 
@@ -282,6 +335,8 @@ The key is stored only in your local config. It is redacted by `tash config show
   }
 }
 ```
+
+`config.json` also holds `plugin_config` and the Tashnet key, so keep it private (`0600` where supported). The host environment passed to plugin processes is governed globally by `plugins.inherit_env` (default `false`); see [plugins.md](plugins.md#environment) for the allowlist and security implications.
 
 See [plugins.md](plugins.md) for the manifest and I/O contract.
 
@@ -431,11 +486,32 @@ Flags override the loaded config for the current run; they are not written back.
 
 Themes affect every panel, gauge, map cell and overlay. Press `t` from any page or set `"theme"` in `config.json`.
 
+### Custom themes and the true-color theme editor
+
+Open the editor with `:theme editor` or Settings → Custom theme editor. It renders a live 24-bit hue × saturation color wheel with a brightness control; `Tab` switches to 8-bit RGB channel editing so every one of the 16,777,216 (16.7M) accent colors is reachable. The overlay recolors itself as you move, and `Enter` prompts for a name and writes a JSON theme file into the `themes/` folder under the Tash config root:
+
+```json
+{
+  "name": "ocean_blue",
+  "accent": "#0CC84D",
+  "colors": {}
+}
+```
+
+- `name` must be a lower-case slug (`a–z`, `0–9`, `_`, `-`, 1–32 characters); built-in theme names are reserved.
+- `accent` is a `#RRGGBB` color. The remaining 20 palette slots are derived deterministically from its hue, saturation and brightness, so a single accent produces a complete readable theme.
+- Optional `colors` overrides individual palette slots (`accent`, `primary`, `secondary`, `text`, `muted`, `faint`, `panel`, `panel_alt`, `border`, `focus`, `selection`, `good`, `warn`, `bad`, `cpu`, `mem`, `disk`, `net_rx`, `net_tx`).
+- Files are written atomically with owner-only permissions; corrupt or invalid files are ignored, and unknown or removed custom themes fall back to `aurora`.
+
+Custom themes appear in Settings theme cycling, `tash render --themes`, `--theme NAME` and `tash config validate`. Use Settings → Custom themes folder (or `:themes`) to open the folder in your file manager and export/copy themes.
+
 ## Validation and recovery
 
 `config.Validate` is applied on load and before every save:
 
-- Unknown themes fall back to `aurora`.
+- Unknown themes (neither built-in nor a valid custom theme in `themes/`) fall back to `aurora`.
+- An invalid `display.disk_mode` resets to `c`.
+- If `privacy.enabled` is true with no blur categories selected, all categories are turned on.
 - `version` below 1 becomes 1, then version 1 files are migrated to schema **2** with `modules.nas = true` (so existing installs keep the NAS page). Lower/unknown schema versions are raised to 2.
 - An empty `clock_format` becomes `Mon 15:04:05`; whitespace is trimmed.
 - `clock_timezone` is trimmed; an unknown IANA timezone is cleared back to the system clock.
@@ -447,7 +523,7 @@ Themes affect every panel, gauge, map cell and overlay. Press `t` from any page 
 - `network.discovery_ttl_seconds` is clamped to 5–600.
 - `network.ping_timeout_seconds` is clamped to 2–60.
 - `tashnet.port` is clamped to 1024–65535.
-- `plugins.timeout_seconds` is clamped to 2–120.
+- `plugins.timeout_seconds` is clamped to 2–120; `plugins.inherit_env` is a boolean (default `false`, omitted from JSON when false).
 - A missing `tashnet.agent_id` is generated; an empty `tashnet.name` becomes the hostname.
 - `deck.order` drops invalid/duplicate IDs and appends missing cards.
 - `disabled_plugins` is trimmed and de-duplicated.

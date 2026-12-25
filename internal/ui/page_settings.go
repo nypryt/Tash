@@ -158,8 +158,12 @@ func (a *App) settingItems() []settingItem {
 	// Appearance -------------------------------------------------------------
 	section("Appearance")
 	add(settingItem{kind: setChoice, id: "theme", label: "Theme", value: titleCase(c.Theme),
-		desc: "Built-in color theme for every panel, gauge, map cell and overlay. Press t anywhere to cycle themes.",
+		desc: "Built-in or custom color theme for every panel, gauge, map cell and overlay. Press t anywhere to cycle themes. Custom themes live in the themes folder as JSON files.",
 		hint: "← / → preview · t cycles anywhere"})
+	add(settingItem{kind: setAction, id: "theme_editor", label: "Custom theme editor", value: "Open",
+		desc: "Open the true-color theme editor: pick any hue and saturation on the color wheel, adjust brightness, or edit 8-bit RGB channels directly for any of the 16.7 million accent colors. Enter saves the theme as a JSON file in the themes folder and applies it immediately."})
+	add(settingItem{kind: setAction, id: "themes_folder", label: "Custom themes folder", value: "Open",
+		desc: "Open the folder containing your exported custom theme JSON files. Each file stores a name, accent color and optional per-slot overrides. Built-in names are reserved."})
 	add(settingItem{kind: setToggle, id: "compact", label: "Compact layout", value: boolLabel(c.Compact), status: boolStatus(c.Compact),
 		desc: "Removes padding inside panel borders so tables and cards fit more rows in small terminals."})
 	add(settingItem{kind: setToggle, id: "unicode", label: "Unicode symbols", value: boolLabel(c.UseUnicode), status: boolStatus(c.UseUnicode),
@@ -178,6 +182,12 @@ func (a *App) settingItems() []settingItem {
 	add(settingItem{kind: setText, id: "clock_timezone", label: "Clock timezone", value: tzVal,
 		desc: "IANA timezone name for the header clock, for example Europe/Stockholm, America/New_York or UTC. Leave empty (or type system) to use this computer's local time.",
 		hint: "enter timezone or blank for system"})
+	add(settingItem{kind: setToggle, id: "gradient", label: "Gradient accents", value: boolLabel(c.ShowGradient), status: boolStatus(c.ShowGradient),
+		desc: "Blend between theme colors on the header wordmark, About banner and footer accents. Turn off for flat, single-color accents."})
+	add(settingItem{kind: setToggle, id: "show_host", label: "Header hostname", value: boolLabel(c.ShowHost), status: boolStatus(c.ShowHost),
+		desc: "Show this computer's hostname on the right side of the header when the terminal is wide enough."})
+	add(settingItem{kind: setToggle, id: "footer_hints", label: "Footer key hints", value: boolLabel(c.ShowFooterHints), status: boolStatus(c.ShowFooterHints),
+		desc: "Show context-sensitive keyboard hints along the bottom of the screen. Turn off to reclaim the footer row; toasts still appear in its place."})
 	add(settingItem{kind: setChoice, id: "nav_pos", label: "Navigation bar", value: titleCase(c.Nav.Position),
 		desc: "Where the page navigation sits: left or right sidebar, or a strip along the top or bottom. Page numbers renumber to stay contiguous when modules are hidden.",
 		hint: "← / → left / right / top / bottom"})
@@ -189,6 +199,18 @@ func (a *App) settingItems() []settingItem {
 	add(settingItem{kind: setToggle, id: "autohide", label: "Auto-hide unused cards", value: boolLabel(c.AutoHideUnused), status: boolStatus(c.AutoHideUnused),
 		desc: "Hides Deck cards for software that is not installed or configured: Docker, Tailscale, Tashnet and Plugins."})
 
+	// Display / System card --------------------------------------------------
+	section("Display")
+	add(settingItem{kind: setChoice, id: "disk_mode", label: "Disk display", value: config.DiskModeLabel(c.Display.DiskMode),
+		desc: "Which drives the System card shows. C: only shows the first drive (C: on Windows), D: only shows the second drive (D:), Both combined adds C: and D: into one usage meter, and Both separate draws one meter for each drive. Other drives and non-Windows mounts fall back gracefully.",
+		hint: "← / → C: only · D: only · combined · separate"})
+	add(settingItem{kind: setToggle, id: "display_gpu", label: "GPU meter", value: boolLabel(c.Display.ShowGPU), status: boolStatus(c.Display.ShowGPU),
+		desc: "Show a GPU utilization meter directly under the CPU meter on the Deck System card, with VRAM usage when the driver reports it. Missing GPUs or tools are shown gracefully and never break the snapshot."})
+	add(settingItem{kind: setToggle, id: "display_sparklines", label: "Sparklines", value: boolLabel(c.Display.ShowSparklines), status: boolStatus(c.Display.ShowSparklines),
+		desc: "Draw compact history sparklines next to CPU, GPU, memory, disk and network readings on the Deck."})
+	add(settingItem{kind: setToggle, id: "display_net_rates", label: "Network rates", value: boolLabel(c.Display.ShowNetRates), status: boolStatus(c.Display.ShowNetRates),
+		desc: "Show live receive and transmit rates on the System card. Total bytes are still shown when rates are hidden."})
+
 	// Modules ----------------------------------------------------------------
 	section("Modules")
 	add(settingItem{kind: setToggle, id: "mod_tailscale", label: "Tailscale", value: boolLabel(c.Modules.Tailscale), status: boolStatus(c.Modules.Tailscale),
@@ -198,7 +220,7 @@ func (a *App) settingItems() []settingItem {
 	add(settingItem{kind: setToggle, id: "mod_docker", label: "Docker", value: boolLabel(c.Modules.Docker), status: boolStatus(c.Modules.Docker),
 		desc: "Containers, stacks, images and the Compose-based app installer."})
 	add(settingItem{kind: setToggle, id: "mod_catalog", label: "App Catalog", value: boolLabel(c.Modules.Catalog), status: boolStatus(c.Modules.Catalog),
-		desc: "The embedded catalog of 30 self-hosted apps with curated Compose templates and native install plans."})
+		desc: "The embedded catalog of 42 self-hosted apps with curated Compose templates and native install plans."})
 	add(settingItem{kind: setToggle, id: "mod_plugins", label: "Plugins", value: boolLabel(c.Modules.Plugins), status: boolStatus(c.Modules.Plugins),
 		desc: "Custom widgets from scripts in your plugins folder, shown on the Deck and on the Plugins page."})
 	add(settingItem{kind: setToggle, id: "mod_map", label: "Device Map", value: boolLabel(c.Modules.Map), status: boolStatus(c.Modules.Map),
@@ -272,12 +294,36 @@ func (a *App) settingItems() []settingItem {
 	add(settingItem{kind: setAction, id: "view_key", label: "Show key & join steps", value: "View",
 		desc: "Show the current network key, its public network ID and step-by-step instructions for joining another device."})
 
+	// Privacy ----------------------------------------------------------------
+	section("Privacy")
+	add(settingItem{kind: setToggle, id: "privacy_enabled", label: "Privacy mode", value: boolLabel(c.Privacy.Enabled), status: boolStatus(c.Privacy.Enabled),
+		desc: "Blur sensitive values across every page, overlay and detail view so the screen is safe to share or stream. A PRIVATE badge appears in the header while active. Choose exactly which categories are blurred below.",
+		hint: "space toggle · : privacy also toggles"})
+	add(settingItem{kind: setToggle, id: "privacy_email", label: "Blur emails", value: boolLabel(c.Privacy.Email), status: boolStatus(c.Privacy.Email),
+		desc: "Mask email addresses (for example owner or account emails) wherever they appear."})
+	add(settingItem{kind: setToggle, id: "privacy_hostnames", label: "Blur hostnames", value: boolLabel(c.Privacy.Hostnames), status: boolStatus(c.Privacy.Hostnames),
+		desc: "Mask local and remote machine hostnames, device names and node names."})
+	add(settingItem{kind: setToggle, id: "privacy_locations", label: "Blur locations", value: boolLabel(c.Privacy.Locations), status: boolStatus(c.Privacy.Locations),
+		desc: "Mask city, region, country and relay locations shown on the Map, Network and Deck pages."})
+	add(settingItem{kind: setToggle, id: "privacy_ips", label: "Blur IP addresses", value: boolLabel(c.Privacy.IPs), status: boolStatus(c.Privacy.IPs),
+		desc: "Mask IPv4 and IPv6 addresses, including Tailscale and Tashnet peer addresses."})
+	add(settingItem{kind: setToggle, id: "privacy_paths", label: "Blur file paths", value: boolLabel(c.Privacy.Paths), status: boolStatus(c.Privacy.Paths),
+		desc: "Mask filesystem paths such as config, data, plugins and NAS folders, including Windows drive paths and home directories."})
+	add(settingItem{kind: setToggle, id: "privacy_network", label: "Blur network names", value: boolLabel(c.Privacy.Network), status: boolStatus(c.Privacy.Network),
+		desc: "Mask network names, tailnet identifiers and shared Tashnet key or network IDs."})
+	add(settingItem{kind: setToggle, id: "privacy_files", label: "Blur file names", value: boolLabel(c.Privacy.Files), status: boolStatus(c.Privacy.Files),
+		desc: "Mask file and folder names in the NAS browser, transfer lists and file-related details."})
+	add(settingItem{kind: setToggle, id: "privacy_plugins", label: "Blur plugin details", value: boolLabel(c.Privacy.Plugins), status: boolStatus(c.Privacy.Plugins),
+		desc: "Mask plugin names, descriptions and widget output on the Plugins page and Deck."})
+
 	// Plugins ----------------------------------------------------------------
 	section("Plugins")
 	add(settingItem{kind: setToggle, id: "plugins_auto", label: "Auto-run plugins", value: boolLabel(c.Plugins.AutoRun), status: boolStatus(c.Plugins.AutoRun),
 		desc: "Run enabled plugins automatically on their interval during refresh. When off, plugins only run when you press o."})
 	add(settingItem{kind: setNumber, id: "plugins_timeout", label: "Plugin timeout", value: fmt.Sprintf("%ds", c.Plugins.TimeoutSeconds),
 		desc: "Default timeout for plugins whose manifest does not set one. A plugin that runs too long is stopped and marked failed."})
+	add(settingItem{kind: setToggle, id: "plugins_inherit_env", label: "Inherit host environment", value: boolLabel(c.Plugins.InheritEnv), status: boolStatus(c.Plugins.InheritEnv),
+		desc: "Off by default: plugins receive a restricted allowlisted environment (PATH, HOME, temp folders, TASH_* variables and manifest env values) so host secrets and tokens are not exposed. Turn On only for trusted plugins that genuinely need the full host environment."})
 	dirVal := "default"
 	if strings.TrimSpace(c.Plugins.Directory) != "" {
 		dirVal = "custom"
@@ -426,6 +472,66 @@ func (a *App) toggleSetting(id string) tea.Cmd {
 	case "autohide":
 		c.AutoHideUnused = !c.AutoHideUnused
 		toast = "Auto-hide unused cards " + boolLabel(c.AutoHideUnused)
+	case "gradient":
+		c.ShowGradient = !c.ShowGradient
+		toast = "Gradient accents " + boolLabel(c.ShowGradient)
+	case "show_host":
+		c.ShowHost = !c.ShowHost
+		toast = "Header hostname " + boolLabel(c.ShowHost)
+	case "footer_hints":
+		c.ShowFooterHints = !c.ShowFooterHints
+		toast = "Footer key hints " + boolLabel(c.ShowFooterHints)
+	case "display_gpu":
+		c.Display.ShowGPU = !c.Display.ShowGPU
+		toast = "GPU meter " + boolLabel(c.Display.ShowGPU)
+	case "display_sparklines":
+		c.Display.ShowSparklines = !c.Display.ShowSparklines
+		toast = "Sparklines " + boolLabel(c.Display.ShowSparklines)
+	case "display_net_rates":
+		c.Display.ShowNetRates = !c.Display.ShowNetRates
+		toast = "Network rates " + boolLabel(c.Display.ShowNetRates)
+	case "plugins_inherit_env":
+		c.Plugins.InheritEnv = !c.Plugins.InheritEnv
+		toast = "Plugin host environment inheritance " + boolLabel(c.Plugins.InheritEnv)
+	case "privacy_enabled":
+		c.Privacy.Enabled = !c.Privacy.Enabled
+		if c.Privacy.Enabled && !c.Privacy.AnyField() {
+			d := config.DefaultPrivacy()
+			d.Enabled = true
+			c.Privacy = d
+		}
+		toast = "Privacy mode " + boolLabel(c.Privacy.Enabled)
+		if c.Privacy.Enabled {
+			toast += " — sensitive info blurred"
+		}
+	case "privacy_email", "privacy_hostnames", "privacy_locations", "privacy_ips",
+		"privacy_paths", "privacy_network", "privacy_files", "privacy_plugins":
+		var field *bool
+		label := ""
+		switch id {
+		case "privacy_email":
+			field, label = &c.Privacy.Email, "Email"
+		case "privacy_hostnames":
+			field, label = &c.Privacy.Hostnames, "Hostnames"
+		case "privacy_locations":
+			field, label = &c.Privacy.Locations, "Locations"
+		case "privacy_ips":
+			field, label = &c.Privacy.IPs, "IP addresses"
+		case "privacy_paths":
+			field, label = &c.Privacy.Paths, "File paths"
+		case "privacy_network":
+			field, label = &c.Privacy.Network, "Network names"
+		case "privacy_files":
+			field, label = &c.Privacy.Files, "File names"
+		case "privacy_plugins":
+			field, label = &c.Privacy.Plugins, "Plugin details"
+		}
+		*field = !*field
+		if c.Privacy.Enabled && !c.Privacy.AnyField() {
+			*field = true
+			return a.setToast("Keep at least one blur category on while privacy mode is enabled")
+		}
+		toast = "Blur " + strings.ToLower(label) + " " + boolLabel(*field)
 	case "mod_docker":
 		c.Modules.Docker = !c.Modules.Docker
 		toast = "Docker module " + boolLabel(c.Modules.Docker)
@@ -517,8 +623,15 @@ func cycleChoice(list []string, cur string, dir int) string {
 func (a *App) chooseSetting(id string, dir int) tea.Cmd {
 	switch id {
 	case "theme":
-		a.cfg.Theme = cycleChoice(config.Themes, a.cfg.Theme, dir)
+		themes := ThemeNames()
+		if len(themes) == 0 {
+			themes = config.Themes
+		}
+		a.cfg.Theme = cycleChoice(themes, a.cfg.Theme, dir)
 		return a.settingsChanged("Theme: " + titleCase(a.cfg.Theme))
+	case "disk_mode":
+		a.cfg.Display.DiskMode = cycleChoice(config.DiskModes, a.cfg.Display.DiskMode, dir)
+		return a.settingsChanged("Disk display: " + config.DiskModeLabel(a.cfg.Display.DiskMode))
 	case "clock_format":
 		a.cfg.ClockFormat = cycleChoice(config.ClockFormats, a.cfg.ClockFormat, dir)
 		return a.settingsChanged("Clock format: " + a.cfg.ClockFormat)
@@ -627,6 +740,14 @@ func (a *App) openFolder(target string) tea.Cmd {
 
 func (a *App) runSettingAction(id string) tea.Cmd {
 	switch id {
+	case "theme_editor":
+		return a.openThemeEditor()
+	case "themes_folder":
+		dir, err := config.ThemesDir()
+		if err != nil {
+			return a.setToast("Themes folder is not available: " + err.Error())
+		}
+		return a.openFolder(dir)
 	case "new_key":
 		a.openConfirm("Generate Tashnet Network Key",
 			"Create a brand-new Tashnet network key? Every other device will need the new key before it can reconnect. The local agent restarts automatically if it is running.",
@@ -906,6 +1027,9 @@ func (a *App) settingsInfoPanel(w, totalH int) []string {
 		fileKV("Config", a.configPathForHelp())
 		fileKV("Data", a.cfg.DataDir())
 		fileKV("Plugins", a.cfg.PluginDir())
+		if dir, err := config.ThemesDir(); err == nil {
+			fileKV("Themes", dir)
+		}
 	} else {
 		body = append(body, " "+fg(p.Muted).Render("Nothing selected."))
 	}

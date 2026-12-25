@@ -1,0 +1,15 @@
+name: tash-node-red
+services:
+  node-red:
+    image: nodered/node-red:latest
+    container_name: tash-node-red
+    restart: unless-stopped
+    labels:
+      - "tash.managed=true"
+      - "tash.app=node-red"
+    ports:
+      - "{{web}}:1880"
+    environment:
+      - "TZ={{tz}}"
+    volumes:
+      - "{{data}}/data:/data"

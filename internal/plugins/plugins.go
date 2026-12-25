@@ -236,19 +236,47 @@ func resolveEntry(dir, entry string) (string, error) {
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 		return "", errors.New("entry escapes the plugin folder")
 	}
-	full := filepath.Join(dir, clean)
-	rel, err := filepath.Rel(dir, full)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", fmt.Errorf("resolve plugin folder: %w", err)
+	}
+	realDir, err = filepath.Abs(realDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve plugin folder: %w", err)
+	}
+	full := filepath.Join(realDir, clean)
+	// Resolve every symlink in the entry path before checking containment, so
+	// a link placed inside the plugin folder cannot point at a script or
+	// secret outside it.
+	resolved, err := filepath.EvalSymlinks(full)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("entry not found: %s", entry)
+		}
+		return "", fmt.Errorf("resolve entry: %w", err)
+	}
+	resolved, err = filepath.Abs(resolved)
+	if err != nil {
+		return "", fmt.Errorf("resolve entry: %w", err)
+	}
+	rel, err := filepath.Rel(realDir, resolved)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return "", errors.New("entry escapes the plugin folder")
 	}
-	st, err := os.Stat(full)
+	st, err := os.Stat(resolved)
 	if err != nil {
-		return "", fmt.Errorf("entry not found: %s", entry)
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("entry not found: %s", entry)
+		}
+		return "", fmt.Errorf("stat entry: %w", err)
 	}
 	if st.IsDir() {
 		return "", fmt.Errorf("entry is a directory: %s", entry)
 	}
-	return full, nil
+	if !st.Mode().IsRegular() {
+		return "", fmt.Errorf("entry is not a regular file: %s", entry)
+	}
+	return resolved, nil
 }
 
 func commandFor(mf Manifest) (string, []string, error) {
@@ -353,27 +381,13 @@ func (m *Manager) run(ctx context.Context, cfg config.Config, mf Manifest) Resul
 		Config:   cfg.PluginConfig[mf.ID],
 	}
 	inputJSON, _ := json.Marshal(input)
-	env := []string{
-		"TASH_PLUGIN_ID=" + mf.ID,
-		"TASH_PLUGIN_DIR=" + mf.Dir,
-		"TASH_HOSTNAME=" + host,
-		"TASH_OS=" + platform.Current(),
-		"TASH_ARCH=" + platform.ArchLabel(),
-		"TASH_VERSION=" + version.Version,
-	}
-	keys := make([]string, 0, len(mf.Env))
-	for k := range mf.Env {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		env = append(env, k+"="+mf.Env[k])
-	}
+	env, replaceEnv := pluginEnvironment(cfg, mf, host)
 	r := execx.RunOpts(rctx, execx.Options{
-		Timeout: timeout + time.Second,
-		Dir:     mf.Dir,
-		Env:     env,
-		Stdin:   inputJSON,
+		Timeout:    timeout + time.Second,
+		Dir:        mf.Dir,
+		Env:        env,
+		ReplaceEnv: replaceEnv,
+		Stdin:      inputJSON,
 	}, cmdName, args...)
 	res.DurationMS = time.Since(start).Milliseconds()
 	if !r.OK() {
@@ -395,6 +409,77 @@ func (m *Manager) run(ctx context.Context, cfg config.Config, mf Manifest) Resul
 	}
 	res.Widgets = widgets
 	return res
+}
+
+// pluginEnvAllowlist is the base environment passed to plugins when
+// plugins.inherit_env is false. It keeps ordinary interpreters and tools
+// working while leaving host credentials and unrelated variables behind.
+var pluginEnvAllowlist = map[string]bool{
+	"PATH": true, "HOME": true, "USER": true, "LOGNAME": true, "SHELL": true,
+	"TMPDIR": true, "TMP": true, "TEMP": true, "TZ": true, "LANG": true,
+	"LC_ALL": true, "SystemRoot": true, "SYSTEMROOT": true, "windir": true,
+	"ComSpec": true, "PATHEXT": true, "USERPROFILE": true, "HOMEDRIVE": true,
+	"HOMEPATH": true, "APPDATA": true, "LOCALAPPDATA": true,
+	"ProgramFiles": true, "ProgramFiles(x86)": true, "ProgramData": true,
+	"NUMBER_OF_PROCESSORS": true, "PROCESSOR_ARCHITECTURE": true, "OS": true,
+}
+
+func restrictedBaseEnv() []string {
+	var out []string
+	for _, kv := range os.Environ() {
+		i := strings.IndexByte(kv, '=')
+		if i <= 0 {
+			continue
+		}
+		key := kv[:i]
+		check := key
+		if platform.IsWindows() {
+			check = strings.ToUpper(key)
+		}
+		allowed := false
+		for candidate := range pluginEnvAllowlist {
+			c := candidate
+			if platform.IsWindows() {
+				c = strings.ToUpper(c)
+			}
+			if c == check {
+				allowed = true
+				break
+			}
+		}
+		if allowed {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// pluginEnvironment builds the child environment. With inherit_env enabled
+// the host environment is inherited and these values are appended. Otherwise
+// the child starts from the allowlisted base environment only; plugins are
+// never sandboxed and still run with the user's privileges.
+func pluginEnvironment(cfg config.Config, mf Manifest, host string) ([]string, bool) {
+	env := make([]string, 0, 8+len(mf.Env))
+	if !cfg.Plugins.InheritEnv {
+		env = append(env, restrictedBaseEnv()...)
+	}
+	env = append(env,
+		"TASH_PLUGIN_ID="+mf.ID,
+		"TASH_PLUGIN_DIR="+mf.Dir,
+		"TASH_HOSTNAME="+host,
+		"TASH_OS="+platform.Current(),
+		"TASH_ARCH="+platform.ArchLabel(),
+		"TASH_VERSION="+version.Version,
+	)
+	keys := make([]string, 0, len(mf.Env))
+	for k := range mf.Env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		env = append(env, k+"="+mf.Env[k])
+	}
+	return env, !cfg.Plugins.InheritEnv
 }
 
 func condense(s string) string {

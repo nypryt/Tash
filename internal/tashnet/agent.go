@@ -32,6 +32,40 @@ const (
 	maxUploadBytes  = 4 << 30
 )
 
+// agentBodyIdleTimeout is the read deadline refreshed on every body read. It
+// bounds stalled uploads while allowing large transfers to run as long as
+// bytes keep arriving. It is a variable so tests can shorten it.
+var agentBodyIdleTimeout = 30 * time.Second
+
+var inboxOpenFile = os.OpenFile
+
+// touchReadDeadline arms the connection read deadline and returns a cleanup
+// that clears it so a keep-alive connection can serve the next request.
+func touchReadDeadline(w http.ResponseWriter, idle time.Duration) func() {
+	rc := http.NewResponseController(w)
+	if idle > 0 {
+		_ = rc.SetReadDeadline(time.Now().Add(idle))
+	}
+	return func() { _ = rc.SetReadDeadline(time.Time{}) }
+}
+
+// deadlineBody refreshes the request read deadline before each read so slow
+// but progressing uploads are not cut off by a fixed total timeout.
+type deadlineBody struct {
+	rc   io.ReadCloser
+	w    http.ResponseWriter
+	idle time.Duration
+}
+
+func (d *deadlineBody) Read(p []byte) (int, error) {
+	if d.idle > 0 {
+		_ = http.NewResponseController(d.w).SetReadDeadline(time.Now().Add(d.idle))
+	}
+	return d.rc.Read(p)
+}
+
+func (d *deadlineBody) Close() error { return d.rc.Close() }
+
 // Controller runs the embedded Tashnet agent inside the TUI or a CLI server.
 type Controller struct {
 	runMu    sync.Mutex
@@ -221,7 +255,7 @@ func (c *Controller) routes(cfg config.Config) http.Handler {
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
-		info := sysinfo.Collect(r.Context())
+		info := sysinfo.CollectQuick(r.Context())
 		writeJSON(w, http.StatusOK, Stats{
 			Hello:      hello(),
 			Uptime:     info.Uptime,
@@ -253,7 +287,9 @@ func (c *Controller) routes(cfg config.Config) http.Handler {
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		clearDeadline := touchReadDeadline(w, agentBodyIdleTimeout)
+		defer clearDeadline()
+		r.Body = http.MaxBytesReader(w, &deadlineBody{rc: r.Body, w: w, idle: agentBodyIdleTimeout}, 64<<10)
 		var req SendMessageRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid JSON body")
@@ -303,21 +339,19 @@ func (c *Controller) routes(cfg config.Config) http.Handler {
 			writeError(w, http.StatusInternalServerError, "cannot create inbox")
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
-		final, path, err := createInboxFile(inbox, platform.SafeName(name))
+		clearDeadline := touchReadDeadline(w, agentBodyIdleTimeout)
+		defer clearDeadline()
+		body := http.MaxBytesReader(w, &deadlineBody{rc: r.Body, w: w, idle: agentBodyIdleTimeout}, maxUploadBytes)
+		final, path, f, err := createInboxFile(inbox, platform.SafeName(name))
 		if err != nil {
+			// Drain nothing; return a clean error without creating a file.
 			writeError(w, http.StatusInternalServerError, "cannot create inbox file")
 			return
 		}
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_EXCL|os.O_CREATE, 0o600)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "cannot create inbox file")
-			return
-		}
-		n, copyErr := io.Copy(f, r.Body)
+		n, copyErr := io.Copy(f, body)
 		closeErr := f.Close()
 		if copyErr != nil || closeErr != nil {
-			_ = os.Remove(path)
+			_ = nasRemove(path)
 			var maxErr *http.MaxBytesError
 			if errors.As(copyErr, &maxErr) {
 				writeError(w, http.StatusRequestEntityTooLarge, "file is too large")
@@ -334,16 +368,24 @@ func (c *Controller) routes(cfg config.Config) http.Handler {
 	return mux
 }
 
-func createInboxFile(inbox, safe string) (string, string, error) {
+// createInboxFile atomically allocates a unique inbox file and returns the
+// already-open O_EXCL handle. Collisions with concurrent uploads are retried
+// instead of failing after a check-then-open race.
+func createInboxFile(inbox, safe string) (string, string, *os.File, error) {
 	base := time.Now().UTC().Format("20060102-150405")
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 16; i++ {
 		final := base + "-" + randomSuffix() + "-" + safe
 		path := filepath.Join(inbox, final)
-		if _, err := os.Lstat(path); os.IsNotExist(err) {
-			return final, path, nil
+		f, err := inboxOpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			return final, path, f, nil
 		}
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		return "", "", nil, err
 	}
-	return "", "", errors.New("cannot allocate inbox file name")
+	return "", "", nil, errors.New("cannot allocate inbox file name")
 }
 
 func randomSuffix() string {

@@ -3,6 +3,9 @@
 package ui
 
 import (
+	"fmt"
+	"math"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -74,10 +77,285 @@ var palettes = map[string]Palette{
 }
 
 func (a *App) palette() Palette {
-	if p, ok := palettes[a.cfg.Theme]; ok {
+	if a.palCacheSet && a.palCacheName == a.cfg.Theme {
+		return a.palCache
+	}
+	p := resolvePalette(a.cfg.Theme)
+	a.palCache = p
+	a.palCacheName = a.cfg.Theme
+	a.palCacheSet = true
+	return p
+}
+
+// resolvePalette returns the built-in palette, a custom theme derived from its
+// accent (and optional slot overrides), or aurora as the safe fallback.
+func resolvePalette(name string) Palette {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if p, ok := palettes[name]; ok {
 		return p
 	}
+	if ct, ok := config.LoadCustomTheme(name); ok {
+		return customPalette(ct)
+	}
 	return palettes["aurora"]
+}
+
+// customPalette builds a full 20-slot palette from a custom theme file.
+func customPalette(ct config.CustomTheme) Palette {
+	var p Palette
+	if strings.TrimSpace(ct.Accent) != "" {
+		p = paletteFromAccent(ct.Accent)
+	} else {
+		p = palettes["aurora"]
+	}
+	for slot, hex := range ct.Colors {
+		applyPaletteSlot(&p, slot, hex)
+	}
+	return p
+}
+
+// applyPaletteSlot sets one named palette slot. Unknown slots are ignored;
+// config validation rejects them before they reach the UI.
+func applyPaletteSlot(p *Palette, slot, hex string) {
+	switch strings.ToLower(strings.TrimSpace(slot)) {
+	case "primary":
+		p.Primary = hex
+	case "secondary":
+		p.Secondary = hex
+	case "accent":
+		p.Accent = hex
+	case "good":
+		p.Good = hex
+	case "warn":
+		p.Warn = hex
+	case "bad":
+		p.Bad = hex
+	case "text":
+		p.Text = hex
+	case "muted":
+		p.Muted = hex
+	case "faint":
+		p.Faint = hex
+	case "border":
+		p.Border = hex
+	case "focus":
+		p.Focus = hex
+	case "selection":
+		p.Selection = hex
+	case "on_selection":
+		p.OnSelection = hex
+	case "panel":
+		p.Panel = hex
+	case "panel_alt":
+		p.PanelAlt = hex
+	case "land":
+		p.Land = hex
+	case "ocean":
+		p.Ocean = hex
+	case "grid":
+		p.Grid = hex
+	case "relay":
+		p.Relay = hex
+	case "track":
+		p.Track = hex
+	}
+}
+
+// paletteFromAccent derives every palette slot deterministically from one
+// 24-bit RGB accent color, so all 16.7M accent variants produce a complete,
+// harmonious theme.
+func paletteFromAccent(accent string) Palette {
+	r, g, b, ok := parseHexRGB(accent)
+	if !ok {
+		return palettes["aurora"]
+	}
+	h, s, _ := rgbToHSL(r, g, b)
+	primary := rgbToHex(r, g, b)
+	secondary := hslHex(h+155, clampF(maxF(s, 0.45)*0.85, 0.45, 0.85), 0.68)
+	accentCol := hslHex(h+42, clampF(maxF(s, 0.5)*0.9, 0.5, 0.9), 0.70)
+	text := hslHex(h, 0.22, 0.92)
+	muted := hslHex(h, 0.16, 0.66)
+	faint := hslHex(h, 0.16, 0.44)
+	border := hslHex(h, clampF(maxF(s, 0.3)*0.45, 0.12, 0.40), 0.25)
+	selection := hslHex(h, 0.42, 0.30)
+	panel := hslHex(h, clampF(maxF(s, 0.3)*0.45, 0.18, 0.45), 0.10)
+	panelAlt := hslHex(h, clampF(maxF(s, 0.3)*0.45, 0.20, 0.48), 0.14)
+	ocean := hslHex(h, clampF(maxF(s, 0.3)*0.4, 0.20, 0.45), 0.085)
+	grid := hslHex(h, clampF(maxF(s, 0.3)*0.35, 0.18, 0.40), 0.20)
+	track := hslHex(h, clampF(maxF(s, 0.3)*0.32, 0.15, 0.38), 0.22)
+	return Palette{
+		Primary: primary, Secondary: secondary, Accent: accentCol,
+		Good: hslHex(142, 0.69, 0.58), Warn: hslHex(43, 0.96, 0.56), Bad: hslHex(350, 0.95, 0.68),
+		Text: text, Muted: muted, Faint: faint,
+		Border: border, Focus: primary, Selection: selection, OnSelection: "#FFFFFF",
+		Panel: panel, PanelAlt: panelAlt,
+		Land: hslHex(h+20, 0.62, 0.62), Ocean: ocean, Grid: grid, Relay: hslHex(43, 0.96, 0.56), Track: track,
+	}
+}
+
+func clampF(v, lo, hi float64) float64 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+func maxF(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// parseHexRGB parses #RRGGBB into 0-255 channels.
+func parseHexRGB(hex string) (int, int, int, bool) {
+	hex = strings.TrimSpace(hex)
+	if len(hex) != 7 || hex[0] != '#' {
+		return 0, 0, 0, false
+	}
+	v, err := strconv.ParseUint(hex[1:], 16, 32)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	return int(v>>16) & 0xFF, int(v>>8) & 0xFF, int(v) & 0xFF, true
+}
+
+func rgbToHex(r, g, b int) string {
+	r, g, b = clampInt(r, 0, 255), clampInt(g, 0, 255), clampInt(b, 0, 255)
+	return fmt.Sprintf("#%02X%02X%02X", r, g, b)
+}
+
+// rgbToHSL converts 8-bit RGB to hue (0-360), saturation (0-1) and lightness (0-1).
+func rgbToHSL(r, g, b int) (float64, float64, float64) {
+	rf, gf, bf := float64(r)/255, float64(g)/255, float64(b)/255
+	maxC, minC := math.Max(rf, math.Max(gf, bf)), math.Min(rf, math.Min(gf, bf))
+	l := (maxC + minC) / 2
+	d := maxC - minC
+	if d == 0 {
+		return 0, 0, l
+	}
+	s := d / (1 - math.Abs(2*l-1))
+	var h float64
+	switch maxC {
+	case rf:
+		h = math.Mod((gf-bf)/d, 6)
+	case gf:
+		h = (bf-rf)/d + 2
+	default:
+		h = (rf-gf)/d + 4
+	}
+	h *= 60
+	if h < 0 {
+		h += 360
+	}
+	return h, s, l
+}
+
+func hue2rgb(p, q, t float64) float64 {
+	if t < 0 {
+		t += 1
+	}
+	if t > 1 {
+		t -= 1
+	}
+	switch {
+	case t < 1.0/6.0:
+		return p + (q-p)*6*t
+	case t < 0.5:
+		return q
+	case t < 2.0/3.0:
+		return p + (q-p)*(2.0/3.0-t)*6
+	}
+	return p
+}
+
+func hslToRGB(h, s, l float64) (int, int, int) {
+	h = math.Mod(h, 360)
+	if h < 0 {
+		h += 360
+	}
+	s = clampF(s, 0, 1)
+	l = clampF(l, 0, 1)
+	if s == 0 {
+		v := int(math.Round(l * 255))
+		return v, v, v
+	}
+	q := l * (1 + s)
+	if l >= 0.5 {
+		q = l + s - l*s
+	}
+	p := 2*l - q
+	hk := h / 360
+	return int(math.Round(hue2rgb(p, q, hk+1.0/3.0) * 255)),
+		int(math.Round(hue2rgb(p, q, hk) * 255)),
+		int(math.Round(hue2rgb(p, q, hk-1.0/3.0) * 255))
+}
+
+func hslHex(h, s, l float64) string {
+	r, g, b := hslToRGB(h, s, l)
+	return rgbToHex(r, g, b)
+}
+
+// hsvToRGB converts hue (0-360), saturation and value (0-1) to 8-bit RGB.
+// It backs the hue color wheel and brightness control in the theme editor.
+func hsvToRGB(h, s, v float64) (int, int, int) {
+	h = math.Mod(h, 360)
+	if h < 0 {
+		h += 360
+	}
+	s = clampF(s, 0, 1)
+	v = clampF(v, 0, 1)
+	c := v * s
+	x := c * (1 - math.Abs(math.Mod(h/60, 2)-1))
+	m := v - c
+	var r1, g1, b1 float64
+	switch {
+	case h < 60:
+		r1, g1, b1 = c, x, 0
+	case h < 120:
+		r1, g1, b1 = x, c, 0
+	case h < 180:
+		r1, g1, b1 = 0, c, x
+	case h < 240:
+		r1, g1, b1 = 0, x, c
+	case h < 300:
+		r1, g1, b1 = x, 0, c
+	default:
+		r1, g1, b1 = c, 0, x
+	}
+	return int(math.Round((r1 + m) * 255)), int(math.Round((g1 + m) * 255)), int(math.Round((b1 + m) * 255))
+}
+
+// rgbToHSV is the inverse of hsvToRGB.
+func rgbToHSV(r, g, b int) (float64, float64, float64) {
+	rf, gf, bf := float64(r)/255, float64(g)/255, float64(b)/255
+	maxC, minC := math.Max(rf, math.Max(gf, bf)), math.Min(rf, math.Min(gf, bf))
+	d := maxC - minC
+	v := maxC
+	s := 0.0
+	if maxC > 0 {
+		s = d / maxC
+	}
+	if d == 0 {
+		return 0, 0, v
+	}
+	var h float64
+	switch maxC {
+	case rf:
+		h = math.Mod((gf-bf)/d, 6)
+	case gf:
+		h = (bf-rf)/d + 2
+	default:
+		h = (rf-gf)/d + 4
+	}
+	h *= 60
+	if h < 0 {
+		h += 360
+	}
+	return h, s, v
 }
 
 // style helpers -------------------------------------------------------------
@@ -146,5 +424,9 @@ func (a *App) ellipsis() string {
 	return "..."
 }
 
-// ThemeNames exposes the built-in theme list to the CLI.
-func ThemeNames() []string { return append([]string{}, config.Themes...) }
+// ThemeNames exposes the built-in and stored custom theme names to the CLI.
+func ThemeNames() []string {
+	out := append([]string{}, config.Themes...)
+	out = append(out, config.CustomThemeNames()...)
+	return out
+}
