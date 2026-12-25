@@ -33,10 +33,9 @@
 ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────╯
  c catalog  ·  d docker  ·  n network  ·  m map  ·  s settings  ·  p plugins  ·  : commands
  ? help
+
 ```
-
-> Run `tash render --demo --page deck`, or `tash --demo` to explore the live dashboard with simulated data.
-
+> -> Run `tash render --demo --page deck` , or `tash --demo` to explore the live dashboard with simulated data.
 ---
 
 ## Highlights
