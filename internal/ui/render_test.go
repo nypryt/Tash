@@ -79,6 +79,9 @@ func itoa(n int) string {
 }
 
 func TestRenderThemesAndDisplayModes(t *testing.T) {
+	// Isolate custom theme discovery from themes saved in the developer's real
+	// Tash config directory.
+	t.Setenv("TASH_HOME", t.TempDir())
 	// Tests run without a TTY, so force TrueColor (exactly like `tash render`)
 	// before checking that themes actually emit ANSI styling.
 	prev := lipgloss.ColorProfile()
@@ -293,6 +296,7 @@ func TestHiddenModuleFallsBackToDeck(t *testing.T) {
 }
 
 func TestRenderLayoutModesAndStaticAPI(t *testing.T) {
+	t.Setenv("TASH_HOME", t.TempDir())
 	cfg := demoCfg()
 	pages := PageList()
 	// Wide layout uses the sidebar; narrow layout switches to the nav strip.

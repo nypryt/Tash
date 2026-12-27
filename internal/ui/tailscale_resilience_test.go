@@ -319,8 +319,8 @@ func TestTailscaleDisappearsMidRunUI(t *testing.T) {
 	}
 	a.active = PageDeck
 	deckPlain := ansi.Strip(a.View())
-	if !strings.Contains(deckPlain, "Tailscale") || !strings.Contains(deckPlain, "offline") {
-		t.Errorf("deck after daemon stopped missing offline Tailscale card:\n%s", deckPlain)
+	if !strings.Contains(deckPlain, "Tailscale") || !strings.Contains(deckPlain, "Stopped") {
+		t.Errorf("deck after daemon stopped missing stopped Tailscale card:\n%s", deckPlain)
 	}
 	if !strings.Contains(deckPlain, "System") || !strings.Contains(deckPlain, "Docker") {
 		t.Errorf("deck lost other cards after daemon stopped:\n%s", deckPlain)

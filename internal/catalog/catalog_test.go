@@ -74,7 +74,10 @@ func TestComposeTemplatesAreWellFormed(t *testing.T) {
 		if !app.IsDocker() {
 			continue
 		}
-		tpl := app.Compose
+		// Templates may be checked out with CRLF line endings on Windows; the
+		// structural assertions below are about the YAML content, not the
+		// host's newline convention.
+		tpl := strings.ReplaceAll(app.Compose, "\r\n", "\n")
 		if strings.Contains(tpl, "\t") {
 			t.Errorf("%s: compose template contains a tab", app.ID)
 		}

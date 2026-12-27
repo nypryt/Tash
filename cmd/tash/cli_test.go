@@ -284,3 +284,47 @@ func TestVersionFlagHelpers(t *testing.T) {
 		}
 	}
 }
+
+func TestCustomThemeAcceptedByOverrides(t *testing.T) {
+	t.Setenv("TASH_HOME", t.TempDir())
+	if validThemeName("ocean-test") {
+		t.Fatal("unsaved custom theme should not be valid")
+	}
+	if _, err := config.SaveCustomTheme("ocean-test", "#1188CC", nil); err != nil {
+		t.Fatalf("SaveCustomTheme: %v", err)
+	}
+	if !validThemeName("ocean-test") {
+		t.Fatal("saved custom theme should be valid")
+	}
+	found := false
+	for _, name := range availableThemes() {
+		if name == "ocean-test" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("availableThemes() = %v, missing saved custom theme", availableThemes())
+	}
+	cfg := config.Default()
+	if err := applyOverrides(&cfg, "Ocean-Test", false, false, false); err != nil {
+		t.Fatalf("applyOverrides custom theme: %v", err)
+	}
+	if cfg.Theme != "ocean-test" {
+		t.Errorf("cfg.Theme = %q, want ocean-test", cfg.Theme)
+	}
+	if err := applyOverrides(&cfg, "missing-theme", false, false, false); err == nil {
+		t.Error("unknown theme override should fail")
+	}
+	// A theme file that fails validation must not be accepted.
+	dir, err := config.ThemesDir()
+	if err != nil {
+		t.Fatalf("ThemesDir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "broken.json"), []byte(`{"name":"broken","accent":"not-a-color"}`), 0o600); err != nil {
+		t.Fatalf("write broken theme: %v", err)
+	}
+	if validThemeName("broken") {
+		t.Error("invalid custom theme file should not be accepted")
+	}
+}

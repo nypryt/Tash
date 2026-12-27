@@ -45,8 +45,16 @@ func TestResolveEntryRejectsSymlinkEscapes(t *testing.T) {
 	}
 	if err := os.Symlink(real, filepath.Join(dir, "alias.sh")); err == nil {
 		got, err := resolveEntry(dir, "alias.sh")
-		if err != nil || got != real {
-			t.Errorf("internal symlink = (%q, %v), want %q", got, err, real)
+		if err != nil {
+			t.Errorf("internal symlink error = %v, want nil", err)
+		} else if gotInfo, gerr := os.Stat(got); gerr != nil {
+			t.Errorf("stat resolved internal symlink %q: %v", got, gerr)
+		} else if wantInfo, werr := os.Stat(real); werr != nil {
+			t.Errorf("stat expected internal target %q: %v", real, werr)
+		} else if !os.SameFile(gotInfo, wantInfo) {
+			// Compare file identity rather than path text: EvalSymlinks may
+			// return short (8.3) paths on Windows or /private/var on macOS.
+			t.Errorf("internal symlink = %q, want target %q", got, real)
 		}
 	}
 }

@@ -27,7 +27,10 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          # go.mod declares the Go 1.21 language minimum, but CI needs a
+          # toolchain new enough for current runners: Go 1.21 binaries lack
+          # LC_UUID, which dyld on macOS 26 rejects (fixed in Go 1.25.9+).
+          go-version: stable
           cache: true
       - name: Run tests
         run: go test ./... -count=1
@@ -45,7 +48,10 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          # go.mod declares the Go 1.21 language minimum, but CI needs a
+          # toolchain new enough for current runners: Go 1.21 binaries lack
+          # LC_UUID, which dyld on macOS 26 rejects (fixed in Go 1.25.9+).
+          go-version: stable
           cache: true
       - name: Run race tests
         run: go test -race ./... -count=1
@@ -59,7 +65,10 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          # go.mod declares the Go 1.21 language minimum, but CI needs a
+          # toolchain new enough for current runners: Go 1.21 binaries lack
+          # LC_UUID, which dyld on macOS 26 rejects (fixed in Go 1.25.9+).
+          go-version: stable
           cache: true
       - name: Test build and packaging tools
         run: go test ./scripts/... -count=1

@@ -11,6 +11,7 @@ import (
 
 	"tash.dev/tash/internal/config"
 	"tash.dev/tash/internal/geo"
+	"tash.dev/tash/internal/platform"
 	"tash.dev/tash/internal/plugins"
 	"tash.dev/tash/internal/tashnet"
 )
@@ -75,16 +76,16 @@ func privacyCategories(p config.Privacy) privacyCategory {
 }
 
 var (
-	privacyEmailRe   = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
-	privacyIPv4Re    = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
-	privacyIPv6Re    = regexp.MustCompile(`[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]+`)
-	privacyCoordRe   = regexp.MustCompile(`-?\d{1,3}\.\d+\s*,\s*-?\d{1,3}\.\d+`)
-	privacyWinPathRe = regexp.MustCompile(`[A-Za-z]:[\\/][^\s"'<>|]+`)
-	privacyUNCPathRe = regexp.MustCompile(`\\\\[A-Za-z0-9._$-]+\\[^\s"'<>|]+`)
-	privacyHomeRe    = regexp.MustCompile(`~[\\/][^\s"'<>|,;:)\]]+`)
-	privacyPosixRe   = regexp.MustCompile(`/(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+`)
-	privacyFileRe    = regexp.MustCompile(`(?i)[A-Za-z0-9_~][A-Za-z0-9._~-]*\.(?:tar\.gz|tar\.zst|tar\.bz2|tar\.xz|tgz|zip|gz|bz2|xz|zst|7z|rar|md|txt|json|yaml|yml|toml|ini|cfg|conf|log|csv|xml|html|htm|css|scss|js|mjs|cjs|ts|tsx|jsx|sh|bash|zsh|ps1|bat|cmd|py|rb|pl|go|rs|java|class|jar|exe|dll|so|dylib|bin|img|iso|dmg|msi|deb|rpm|apk|mp3|mp4|mkv|mov|wav|flac|ogg|png|jpg|jpeg|gif|webp|svg|bmp|pdf|doc|docx|xls|xlsx|ppt|pptx|sql|db|sqlite|lock|env|bak|tmp|pem|key|crt|cer|pub|asc|gpg)\b`)
-	privacyDotEnvRe  = regexp.MustCompile(`\.env\b`)
+	privacyEmailRe    = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
+	privacyIPv4Re     = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
+	privacyIPv6Re     = regexp.MustCompile(`[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]+`)
+	privacyCoordRe    = regexp.MustCompile(`-?\d{1,3}\.\d+\s*,\s*-?\d{1,3}\.\d+`)
+	privacyWinPathRe  = regexp.MustCompile(`[A-Za-z]:[\\/][^\s"'<>|]+`)
+	privacyUNCPathRe  = regexp.MustCompile(`\\\\[A-Za-z0-9._$-]+\\[^\s"'<>|]+`)
+	privacyHomeRe     = regexp.MustCompile(`~[\\/][^\s"'<>|,;:)\]]+`)
+	privacyPosixRe    = regexp.MustCompile(`/(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+`)
+	privacyFileRe     = regexp.MustCompile(`(?i)[A-Za-z0-9_~][A-Za-z0-9._~-]*\.(?:tar\.gz|tar\.zst|tar\.bz2|tar\.xz|tgz|zip|gz|bz2|xz|zst|7z|rar|md|txt|json|yaml|yml|toml|ini|cfg|conf|log|csv|xml|html|htm|css|scss|js|mjs|cjs|ts|tsx|jsx|sh|bash|zsh|ps1|bat|cmd|py|rb|pl|go|rs|java|class|jar|exe|dll|so|dylib|bin|img|iso|dmg|msi|deb|rpm|apk|mp3|mp4|mkv|mov|wav|flac|ogg|png|jpg|jpeg|gif|webp|svg|bmp|pdf|doc|docx|xls|xlsx|ppt|pptx|sql|db|sqlite|lock|env|bak|tmp|pem|key|crt|cer|pub|asc|gpg)\b`)
+	privacyDotEnvRe   = regexp.MustCompile(`\.env\b`)
 	privacyKeyChunkRe = regexp.MustCompile(`[A-Za-z0-9_\-+/=]{6,}`)
 )
 
@@ -121,10 +122,24 @@ type privacyLiteral struct {
 	minPrefix int
 }
 
+// privacyFragmentLen is the shortest rune window used to detect a sensitive
+// literal that was wrapped across lines. Word wrapping hard-breaks long paths,
+// hostnames and file names at arbitrary columns, so continuation lines contain
+// interior slices of the literal that full-value and prefix matching miss.
+const privacyFragmentLen = 8
+
+type privacyFragRef struct {
+	lit int
+	pos int
+}
+
 type privacyLexicon struct {
-	literals []privacyLiteral
-	seen     map[string]struct{}
-	keys     []string
+	literals  []privacyLiteral
+	seen      map[string]struct{}
+	keys      []string
+	fragExact map[string][]privacyFragRef
+	fragFold  map[string][]privacyFragRef
+	fragBuilt bool
 }
 
 func (l *privacyLexicon) add(s string, fold bool) {
@@ -211,11 +226,6 @@ func (a *App) privacyLexicon(cats privacyCategory) *privacyLexicon {
 	if cats&privacyHostnames != 0 {
 		lex.add(a.snap.Sys.Hostname, true)
 		lex.add(a.headerHost(), true)
-		addHost := func(d interface {
-			Host() string
-		}) {
-		}
-		_ = addHost
 		addDev := func(host, dns string) {
 			lex.add(strings.TrimSuffix(strings.TrimSpace(host), "."), true)
 			lex.add(strings.TrimSuffix(strings.TrimSpace(dns), "."), true)
@@ -350,10 +360,11 @@ func (a *App) privacyLexicon(cats privacyCategory) *privacyLexicon {
 
 	// Paths -------------------------------------------------------------------
 	if cats&privacyPaths != 0 {
+		themesDir, _ := config.ThemesDir()
 		for _, p := range []string{
 			a.cfg.PluginDir(), a.cfg.InboxDir(), a.cfg.DataDir(), a.cfg.NASDir(),
 			a.cfg.StacksDir(), a.cfg.NAS.Directory, a.cfg.Plugins.Directory,
-			a.cfg.Tashnet.Inbox, a.cfgPath, a.nasDir,
+			a.cfg.Tashnet.Inbox, a.cfgPath, a.nasDir, themesDir, platform.HomeDir(),
 		} {
 			lex.add(p, false)
 		}
@@ -450,7 +461,67 @@ func (a *App) privacyLexicon(cats privacyCategory) *privacyLexicon {
 		}
 	}
 
+	lex.buildFragments()
 	return lex
+}
+
+// privacyFragmentable reports whether a literal can be wrapped mid-token and
+// therefore needs interior-slice matching. Structured tokens (paths, hostnames,
+// file names, emails) and long single-token identifiers qualify; ordinary
+// multi-word prose is already covered word-by-word via addWords.
+func privacyFragmentable(s string, tr []rune) bool {
+	if len(tr) < privacyFragmentLen {
+		return false
+	}
+	hasSep := strings.ContainsAny(s, `\/`)
+	if !hasSep && !strings.ContainsAny(s, "._@") {
+		if len(tr) < 12 {
+			return false
+		}
+	}
+	for _, r := range tr {
+		if unicode.IsSpace(r) && !hasSep {
+			return false
+		}
+	}
+	return true
+}
+
+// buildFragments indexes fixed-width interior windows of structured literals.
+// Marks are extended to the full common contiguous run, so an entire wrapped
+// continuation slice is masked rather than just the matched window.
+func (l *privacyLexicon) buildFragments() {
+	if l == nil || l.fragBuilt {
+		return
+	}
+	l.fragBuilt = true
+	l.fragExact = make(map[string][]privacyFragRef)
+	l.fragFold = make(map[string][]privacyFragRef)
+	for idx := range l.literals {
+		lit := &l.literals[idx]
+		tr := lit.runes
+		if !privacyFragmentable(string(tr), tr) {
+			continue
+		}
+		local := make(map[string]bool)
+		for start := 0; start+privacyFragmentLen <= len(tr); start++ {
+			gram := string(tr[start : start+privacyFragmentLen])
+			key := gram
+			if lit.fold {
+				key = strings.ToLower(gram)
+			}
+			if local[key] {
+				continue
+			}
+			local[key] = true
+			ref := privacyFragRef{lit: idx, pos: start}
+			if lit.fold {
+				l.fragFold[key] = append(l.fragFold[key], ref)
+			} else {
+				l.fragExact[key] = append(l.fragExact[key], ref)
+			}
+		}
+	}
 }
 
 // privacyFrame redacts every line in a rendered frame.
@@ -615,6 +686,7 @@ func privacyMarkLine(plain []rune, mask []bool, cats privacyCategory, lex *priva
 		for i := range lex.literals {
 			privacyMarkLiteral(plain, mask, lex.literals[i])
 		}
+		privacyMarkFragments(plain, mask, lex)
 	}
 
 	text := string(plain)
@@ -688,6 +760,50 @@ func privacyMarkRange(mask []bool, s, e int) {
 // privacyMarkLiteral finds byte-bounded occurrences of a secret value, plus
 // matched prefixes for values that a narrow column or line cut short. Prefix
 // matching lets truncated hostnames, plugin names and labels stay masked.
+// privacyMarkFragments masks interior slices of structured literals that
+// survive word wrapping (for example a path continuation line starting with
+// "\Temp\..." after the drive prefix landed on the previous line).
+func privacyMarkFragments(plain []rune, mask []bool, lex *privacyLexicon) {
+	if lex == nil || !lex.fragBuilt || len(plain) < privacyFragmentLen {
+		return
+	}
+	// Matches can extend past the current window, so scanning every position
+	// keeps overlapping windows from another literal from being skipped.
+	n := len(plain)
+	checkFold := len(lex.fragFold) > 0
+	for i := 0; i+privacyFragmentLen <= n; i++ {
+		gram := string(plain[i : i+privacyFragmentLen])
+		for _, ref := range lex.fragExact[gram] {
+			privacyMarkFragMatch(plain, mask, i, lex.literals[ref.lit], ref.pos)
+		}
+		if !checkFold {
+			continue
+		}
+		low := strings.ToLower(gram)
+		for _, ref := range lex.fragFold[low] {
+			privacyMarkFragMatch(plain, mask, i, lex.literals[ref.lit], ref.pos)
+		}
+	}
+}
+
+func privacyMarkFragMatch(plain []rune, mask []bool, linePos int, lit privacyLiteral, litPos int) {
+	tr := lit.runes
+	if len(tr) < privacyFragmentLen || litPos < 0 || litPos+privacyFragmentLen > len(tr) {
+		return
+	}
+	ls, ps := litPos, linePos
+	for ls > 0 && ps > 0 && privacyRuneEqual(plain[ps-1], tr[ls-1], lit.fold) {
+		ls--
+		ps--
+	}
+	le, pe := litPos+privacyFragmentLen, linePos+privacyFragmentLen
+	for le < len(tr) && pe < len(plain) && privacyRuneEqual(plain[pe], tr[le], lit.fold) {
+		le++
+		pe++
+	}
+	privacyMarkRange(mask, ps, pe)
+}
+
 func privacyMarkLiteral(plain []rune, mask []bool, lit privacyLiteral) {
 	tr := lit.runes
 	tn := len(tr)

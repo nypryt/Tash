@@ -18,6 +18,11 @@ const sidebarWidth = 22
 // View implements tea.Model.
 func (a *App) View() string {
 	frame := a.view()
+	// Privacy redaction is ANSI-aware and width-preserving. Run it before the
+	// ASCII pass so literals harvested from the snapshot (which may contain
+	// accented characters such as "São Paulo") still match, and before the
+	// final width clamp so any pathological width change is still bounded.
+	frame = a.privacyFrame(frame)
 	if !a.cfg.UseUnicode {
 		frame = asciiOnlyFrame(frame)
 	}
@@ -151,12 +156,20 @@ func hardClip(s string, w int) string {
 func (a *App) renderHeader(width int) string {
 	p := a.palette()
 	logoPlain := a.sym("◆ TASH", "TASH")
-	logo := gradientText(logoPlain, p.Primary, p.Secondary, true)
+	logo := gradientText(logoPlain, p.Primary, p.Secondary, a.cfg.ShowGradient)
+	if !a.cfg.ShowGradient {
+		logo = boldFG(p.Primary).Render(logoPlain)
+	}
 	crumb := boldFG(p.Text).Render(pageTitles[a.active])
 	left := " " + logo + "  " + fg(p.Faint).Render(a.sym("›", ">")) + "  " + crumb
 	leftW := ansi.StringWidth(left)
 
 	var rightParts []string
+	// Keep the privacy badge first so right-side trimming can never clip it;
+	// it is the strongest signal that sensitive values on screen are masked.
+	if a.cfg.Privacy.Enabled {
+		rightParts = append(rightParts, a.privacyBadge())
+	}
 	if a.demo {
 		rightParts = append(rightParts, a.modeBadge())
 	}
@@ -165,7 +178,7 @@ func (a *App) renderHeader(width int) string {
 		rightParts = append(rightParts, boldFG(p.Text).Render(a.cfg.FormatClock(a.now)))
 	}
 	host := a.headerHost()
-	if host != "" && width >= 118 {
+	if a.cfg.ShowHost && host != "" && width >= 118 {
 		rightParts = append(rightParts, fg(p.Muted).Render(a.sym("⌂", "@")+" "+host))
 	}
 	right := strings.Join(rightParts, fg(p.Faint).Render(a.sym("  ·  ", "  |  ")))
@@ -408,6 +421,15 @@ func (a *App) renderFooterLines(width int) []string {
 	}
 	// One leading space plus a reserved trailing column.
 	maxContent := maxInt(8, width-2)
+	if !a.cfg.ShowFooterHints {
+		// Keep a single footer row so the content height never jumps when the
+		// hints are hidden, and still surface an active toast.
+		if a.toast != "" && a.overlay == overlayNone {
+			toast := boldFG(p.Accent).Render(a.sym("✦ ", "* ") + a.toast)
+			return []string{" " + hardClip(toast, maxContent)}
+		}
+		return []string{""}
+	}
 	sep := a.sym("  ·  ", "  |  ")
 	sepW := ansi.StringWidth(sep)
 

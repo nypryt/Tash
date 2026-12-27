@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -299,6 +300,43 @@ func TestValidateDisplayAndPrivacy(t *testing.T) {
 	c.Validate()
 	if c.Privacy.Enabled || c.Privacy.AnyField() {
 		t.Errorf("disabled privacy should stay empty: %+v", c.Privacy)
+	}
+}
+
+func TestPrivacyJSONFieldNamesRoundTrip(t *testing.T) {
+	c := Default()
+	c.Privacy = Privacy{Enabled: true, Email: true, Locations: true, Paths: true, Files: true}
+	b, err := json.Marshal(c)
+	if err != nil {
+		t.Fatalf("marshal config: %v", err)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(b, &top); err != nil {
+		t.Fatalf("decode marshaled config: %v", err)
+	}
+	var got map[string]bool
+	if err := json.Unmarshal(top["privacy"], &got); err != nil {
+		t.Fatalf("decode marshaled privacy: %v", err)
+	}
+	want := map[string]bool{
+		"enabled": true, "email": true, "hostnames": false, "locations": true,
+		"ips": false, "paths": true, "network": false, "files": true, "plugins": false,
+	}
+	if len(got) != len(want) {
+		t.Errorf("privacy JSON keys = %v, want %v", got, want)
+	}
+	for k, v := range want {
+		if gotVal, ok := got[k]; !ok || gotVal != v {
+			t.Errorf("privacy JSON[%q] = %v (present %v), want %v", k, gotVal, ok, v)
+		}
+	}
+	// The documented JSON field names must load back into the struct fields.
+	var loaded Config
+	if err := json.Unmarshal([]byte(`{"privacy":{"enabled":true,"email":true,"hostnames":false,"locations":true,"ips":false,"paths":true,"network":false,"files":true,"plugins":false}}`), &loaded); err != nil {
+		t.Fatalf("unmarshal documented privacy JSON: %v", err)
+	}
+	if loaded.Privacy != c.Privacy {
+		t.Errorf("privacy round-trip = %+v, want %+v", loaded.Privacy, c.Privacy)
 	}
 }
 

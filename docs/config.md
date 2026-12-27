@@ -166,7 +166,7 @@ Optional keys are omitted when empty: `terms_version`, `clock_timezone`, `tashne
 | `animations` | bool | `true` | Animated spinner while refreshing, installing or running plugins. Turn off for a still dashboard. |
 | `use_unicode` | bool | `true` | Unicode box drawing and monochrome symbols. Set `false` for strict ASCII terminals; `--ascii` does the same for one run. |
 | `show_borders` | bool | `true` | Titled panel borders. `false` reclaims two rows per panel. |
-| `show_gradient` | bool | `true` | Blend between theme colors on the header wordmark, About banner and footer accents. `false` uses flat single-color accents. |
+| `show_gradient` | bool | `true` | Blend between theme colors on the header wordmark and About banner. `false` renders them as flat bold text instead. |
 | `show_host` | bool | `true` | Show this computer's hostname on the right side of the header when the terminal is wide enough. |
 | `show_footer_hints` | bool | `true` | Show context-sensitive key hints along the bottom row. `false` hides them; toasts still appear. |
 | `display` | object | see defaults | Deck display controls: disk mode, GPU meter, sparklines and network rates; see below. |

@@ -21,6 +21,12 @@ type netEntry struct {
 
 func (a *App) netEntries() []netEntry {
 	ts := a.snap.Tailscale
+	// The panel only renders the device list when Tailscale is installed and
+	// connected. Ignore any rows left in an inconsistent/stale snapshot so
+	// hidden devices cannot be selected or acted on with enter/p/s/f.
+	if !ts.Installed || !ts.Running {
+		return nil
+	}
 	var out []netEntry
 	add := func(d tailscale.Device, self bool) {
 		out = append(out, netEntry{self: self, dev: d, peer: a.peerForDevice(d)})

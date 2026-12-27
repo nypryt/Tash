@@ -307,6 +307,111 @@ func TestCollectTailscaleTimeoutDoesNotBlockOtherSubsystems(t *testing.T) {
 	}
 }
 
+func TestCollectZeroAndNilCollectorWithNilContext(t *testing.T) {
+	withSnapshotSeams(t,
+		func(ctx context.Context) sysinfo.Info {
+			if ctx == nil {
+				t.Error("sysinfo collector got nil context")
+			}
+			return sysinfo.Info{CPUPercent: 9}
+		},
+		func(ctx context.Context, timeout time.Duration) docker.Status {
+			t.Error("docker collector called for zero config")
+			return docker.Status{}
+		},
+		func(ctx context.Context, cfg *config.Config) tailscale.Status {
+			t.Error("tailscale collector called for zero config")
+			return tailscale.Status{}
+		},
+		func(ctx context.Context, cfg config.Config, ts tailscale.Status, ctrl *tashnet.Controller) tashnet.Status {
+			t.Error("tashnet collector called for zero config")
+			return tashnet.Status{}
+		},
+	)
+	var zero Collector
+	var nilc *Collector
+	for _, tc := range []struct {
+		name string
+		c    *Collector
+	}{
+		{"zero value", &zero},
+		{"nil receiver", nilc},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := tc.c.Collect(nil)
+			if snap.Sys.CPUPercent != 9 || snap.At.IsZero() || snap.DurationMS < 0 {
+				t.Fatalf("snapshot = %+v", snap)
+			}
+			if snap.Tailscale.Installed || snap.Tailscale.Running || snap.Tailscale.StateLabel() != "Not installed" {
+				t.Errorf("Tailscale = %+v, want zero-value not-installed state", snap.Tailscale)
+			}
+			if snap.Tashnet.Port != 0 || snap.Tashnet.KeySet || snap.Tashnet.AgentRunning {
+				t.Errorf("Tashnet = %+v, want zero-value status with port 0", snap.Tashnet)
+			}
+		})
+	}
+}
+
+func TestHistoryPushZeroAndNonMonotonicSnapshots(t *testing.T) {
+	var h History
+	h.Push(Snapshot{}) // zero timestamp must default to now; zero values must not panic.
+	if len(h.CPU) != 1 || len(h.Mem) != 1 || h.CPU[0] != 0 || h.Mem[0] != 0 {
+		t.Fatalf("zero snapshot history = cpu %v mem %v", h.CPU, h.Mem)
+	}
+	if !h.haveLast || h.lastAt.IsZero() || len(h.NetRx) != 0 || len(h.NetTx) != 0 {
+		t.Fatalf("zero snapshot net state = haveLast %v lastAt %v rx %v tx %v", h.haveLast, h.lastAt, h.NetRx, h.NetTx)
+	}
+
+	var h2 History
+	h2.MaxPoints = -5 // non-positive window must default instead of slicing badly.
+	t0 := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
+	h2.Push(Snapshot{At: t0, Sys: sysinfo.Info{CPUPercent: 10, NetRx: 1000, NetTx: 500}})
+	if h2.MaxPoints != 90 {
+		t.Errorf("MaxPoints = %d, want default 90", h2.MaxPoints)
+	}
+	// Backwards and duplicate timestamps skip net-rate samples but still
+	// record CPU/memory and update the counter baseline.
+	h2.Push(Snapshot{At: t0.Add(-time.Second), Sys: sysinfo.Info{CPUPercent: 15, NetRx: 900, NetTx: 400}})
+	h2.Push(Snapshot{At: t0.Add(-time.Second), Sys: sysinfo.Info{CPUPercent: 20, NetRx: 1100, NetTx: 600}})
+	if len(h2.CPU) != 3 || h2.CPU[2] != 20 {
+		t.Errorf("CPU after non-monotonic pushes = %v", h2.CPU)
+	}
+	if len(h2.NetRx) != 0 || len(h2.NetTx) != 0 {
+		t.Errorf("net rates after non-monotonic pushes = rx %v tx %v, want none", h2.NetRx, h2.NetTx)
+	}
+	// A forward interval with reset/increased counters: decreases clamp to
+	// zero instead of underflowing unsigned subtraction.
+	h2.Push(Snapshot{At: t0.Add(time.Second), Sys: sysinfo.Info{CPUPercent: 25, NetRx: 50, NetTx: 25}})
+	if len(h2.NetRx) != 1 || h2.NetRx[0] != 0 || len(h2.NetTx) != 1 || h2.NetTx[0] != 0 {
+		t.Fatalf("net rates after counter reset = rx %v tx %v, want zeros", h2.NetRx, h2.NetTx)
+	}
+	h2.Push(Snapshot{At: t0.Add(2 * time.Second), Sys: sysinfo.Info{CPUPercent: 30, NetRx: 1050, NetTx: 225}})
+	if len(h2.NetRx) != 2 || h2.NetRx[1] != 1000 || len(h2.NetTx) != 2 || h2.NetTx[1] != 200 {
+		t.Errorf("net rates after forward interval = rx %v tx %v, want 1000/200", h2.NetRx, h2.NetTx)
+	}
+}
+
+func TestCollectQuickNilAndCancelledContext(t *testing.T) {
+	info := sysinfo.CollectQuick(nil)
+	if info.Hostname == "" || info.OS == "" || info.Arch == "" {
+		t.Errorf("CollectQuick(nil) returned empty identity: %+v", info)
+	}
+	if info.Disks != nil || info.GPU.Available || info.LoadSupported || info.SwapUsed != 0 || info.NetRx != 0 || info.NetTx != 0 {
+		t.Errorf("CollectQuick(nil) ran full-only probes: %+v", info)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	info = sysinfo.CollectQuick(ctx)
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Errorf("CollectQuick(cancelled) took %s", elapsed)
+	}
+	if info.Hostname == "" || info.OS == "" || info.Arch == "" {
+		t.Errorf("CollectQuick(cancelled) returned empty identity: %+v", info)
+	}
+}
+
 func TestHistoryPushRatesAndWindow(t *testing.T) {
 	var h History
 	h.MaxPoints = 3

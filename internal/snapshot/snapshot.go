@@ -42,6 +42,9 @@ var (
 )
 
 func (c *Collector) Collect(ctx context.Context) Snapshot {
+	if c == nil {
+		c = &Collector{}
+	}
 	start := time.Now()
 	if ctx == nil {
 		ctx = context.Background()

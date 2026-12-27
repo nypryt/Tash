@@ -2,6 +2,39 @@
 
 All notable changes to Tash are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow the release policy in `README.md` (patch `+0.0.1`, minor `+0.1`).
 
+## [1.2.2] - 2026-12-26
+
+### Added
+
+- Deck display customization: the Disk card can show `C:` only, `D:` only, both drives combined, or both drives separately (`display.disk_mode`: `c`, `d`, `combined`, `separate` or via `:disk c|d|combined|separate`), and the System card adds a tolerant GPU meter directly under the CPU meter plus toggles for the GPU meter, sparklines and network rates (`display.show_gpu`, `display.show_sparklines`, `display.show_net_rates`). GPU discovery queries `nvidia-smi` and, on Linux, the DRM sysfs counters for NVIDIA, AMD, Intel and Virtio GPUs; missing hardware, drivers or tools never fail a snapshot.
+- Appearance settings: `show_gradient` disables gradient coloring, `show_host` hides the header hostname and `show_footer_hints` hides the key-hint footer (toasts stay visible).
+- True-color custom theme editor (`:theme editor` or Settings → Custom theme editor): a live hue/saturation color wheel, brightness controls and direct 8-bit RGB channel editing covering all 16,777,216 accent colors; Enter saves a named theme as JSON under the Tash config `themes/` folder and applies it immediately. Built-in themes are reserved, invalid/corrupt theme files are ignored, and unknown themes fall back to `aurora`. Custom themes also work with `tash --theme NAME` and `tash render --themes`.
+- Privacy mode (`:privacy` or Settings → Privacy mode): ANSI-aware redaction replaces sensitive values with `#` while preserving widths and colors across every page, overlay and detail view, with a `PRIVATE` header badge. Blur categories (emails, hostnames, locations, IP addresses, paths, network names, file names and plugin details) can be toggled individually; the redaction lexicon is built from the current snapshot, config and plugins.
+- Catalog expanded to 42 curated apps (40 Docker Compose stacks + 2 native installers) in 14 categories, adding `Finance` and `Automation`: Jellyseerr, PhotoPrism, Paperless-ngx, Stirling-PDF, Actual Budget, Homebox, Node-RED, ntfy, SearXNG, ChangeDetection.io, Umami and Docmost. All Compose templates remain embedded and token-validated.
+- Installer Terms acceptance now accepts case-insensitive affirmative variants (`y`, `yes`, `yep`, `yea`, `sure`, `accept`, `accepted`, `agree`, `ok` and similar) at the `[y/N]` prompt; empty input, EOF or anything else still cancels before making changes.
+- Test coverage for GPU probing, Deck display modes/rendering, theme editor palette editing and persistence, privacy redaction, Tailscale-off/uninstall resilience and settings toggles.
+
+### Changed
+
+- Project license aligned to the PolyForm Noncommercial License 1.0.0 across `LICENSE.md`, `NOTICE`, `TERMS.md`, installer/payload metadata, version metadata, About page, config schema and documentation; attribution to Nypr Studioz, Opencode and Nypr retained.
+- Version stamped as `1.2.2` in `VERSION`, `internal/version`, build scripts, installers, portable archives, docs and tests.
+- Deck, Network, Settings, About and Help overlays updated for the new display, theme, privacy and catalog features; demo snapshot includes a GPU sample.
+- Agent `/v1/stats` includes a quick-collection path so lightweight stats requests report system/GPU data without a full Docker/Tailscale scan.
+- CI installs the current stable Go toolchain while `go.mod` keeps Go 1.21 as the language minimum. Go 1.21-linked Mach-O test binaries lack `LC_UUID`, which dyld on macOS 26 rejects with `missing LC_UUID load command` / `abort trap`; Go 1.25.9+ includes the linker fix.
+
+### Fixed
+
+- Tash no longer crashes when Tailscale is not installed, is stopped or needs login, returns malformed/empty/timed-out status or is uninstalled while Tash is running; the Network page, Deck card and overlays degrade to unavailable/offline states and snapshots keep retrying.
+- Windows CI: Compose template tests now normalize CRLF line endings before structural checks.
+- Windows/macOS CI: plugin symlink containment tests compare resolved targets by file identity (`os.SameFile`) instead of exact path strings, tolerating Windows 8.3 short paths and macOS `/private/var` canonicalization.
+- `ShowGradient`, `ShowHost` and `ShowFooterHints` are honored by the renderer (previously `ShowGradient` was only applied on the About page).
+- Demo/empty snapshots render safely without GPU, Tailscale, Docker or NAS data.
+
+### Security
+
+- Privacy mode redacts sensitive literals and patterns in the final rendered frame without altering ANSI escapes or column widths, including in ASCII-only mode and overlays, and fails safe by enabling all categories when privacy is enabled with none selected.
+- Custom theme files are validated against slug/accent/color rules and written atomically with owner-only permissions.
+
 ## [1.2.1] - 2026-12-23
 
 ### Added

@@ -87,9 +87,10 @@ func (s Status) StateLabel() string {
 	if s.Running {
 		return "Connected"
 	}
-	if s.Err != "" {
-		return "Offline"
-	}
+	// When the CLI exits non-zero because the daemon is stopped or the node
+	// is logged out, Collect still derives BackendState from that output. Keep
+	// those actionable states ahead of the generic error fallback so the TUI
+	// shows "Stopped"/"Needs login" instead of a bare "Offline".
 	switch s.BackendState {
 	case "Stopped":
 		return "Stopped"
@@ -102,6 +103,9 @@ func (s Status) StateLabel() string {
 	case "Running", "":
 		return "Offline"
 	default:
+		if s.Err != "" {
+			return "Offline"
+		}
 		return s.BackendState
 	}
 }

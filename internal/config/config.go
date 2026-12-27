@@ -79,14 +79,14 @@ type Display struct {
 // Enabled is the master switch; the remaining fields choose what is blurred.
 type Privacy struct {
 	Enabled   bool `json:"enabled"`
-	Email     bool `json:"blur_email"`
-	Hostnames bool `json:"blur_hostnames"`
-	Locations bool `json:"blur_locations"`
-	IPs       bool `json:"blur_ips"`
-	Paths     bool `json:"blur_paths"`
-	Network   bool `json:"blur_network"`
-	Files     bool `json:"blur_files"`
-	Plugins   bool `json:"blur_plugins"`
+	Email     bool `json:"email"`
+	Hostnames bool `json:"hostnames"`
+	Locations bool `json:"locations"`
+	IPs       bool `json:"ips"`
+	Paths     bool `json:"paths"`
+	Network   bool `json:"network"`
+	Files     bool `json:"files"`
+	Plugins   bool `json:"plugins"`
 }
 
 // DefaultPrivacy returns the blur fields enabled when privacy mode is turned
@@ -277,10 +277,10 @@ func Default() Config {
 		host = "tash-node"
 	}
 	return Config{
-		Version:        SchemaVersion,
-		Theme:          "aurora",
-		Animations:     true,
-		UseUnicode:     true,
+		Version:         SchemaVersion,
+		Theme:           "aurora",
+		Animations:      true,
+		UseUnicode:      true,
 		ShowBorders:     true,
 		ShowClock:       true,
 		ClockFormat:     DefaultClockFormat,

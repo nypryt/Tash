@@ -319,7 +319,7 @@ Highlights of what `config.json` controls (see [docs/config.md](docs/config.md) 
 
 - **Appearance:** `theme` (built-in name or custom theme saved in `themes/`), `compact`, `use_unicode`, `show_borders`, `show_gradient`, `show_host`, `show_footer_hints`, `show_clock`, `clock_format` (Go time layout presets) and `clock_timezone` (system local time when empty, or an IANA zone such as `Europe/Stockholm`), `animations`, `refresh_seconds`
 - **Display:** `display.disk_mode` (`c`, `d`, `combined` or `separate`), `display.show_gpu`, `display.show_sparklines`, `display.show_net_rates`
-- **Privacy:** `privacy.enabled` plus `email`, `hostnames`, `locations`, `ips`, `paths`, `network`, `files` and `plugins` blur toggles (all default on when privacy mode is enabled without a selection)
+- **Privacy:** `privacy.enabled` plus `privacy.email`, `privacy.hostnames`, `privacy.locations`, `privacy.ips`, `privacy.paths`, `privacy.network`, `privacy.files` and `privacy.plugins` blur toggles (all default on when privacy mode is enabled without a selection)
 - **Navigation & Modules:** `nav.position` (`left`, `right`, `top` or `bottom`); show/hide Docker, Tailscale, Tashnet, Catalog, Plugins, Map and **NAS**; visible page numbers and digit keys stay contiguous; show/hide and reorder the seven Deck cards; `auto_hide_unused`
 - **Key Bindings:** `keymap` rebinds quit (`q`), help (`?`), palette (`:`), refresh (`r`), theme (`t`), previous/next page (`tab`/`shift+tab`) and all NAS actions. NAS quota defaults to `a` so it no longer clashes with quit, and no action has to stay on its default key. Reserved navigation/editing keys and `Ctrl+C` stay fixed.
 - **NAS:** `nas.enabled`, `nas.quota_bytes` (default 10 GiB, clamped 1 MiB–10 TiB) and optional `nas.directory`
@@ -428,6 +428,8 @@ Bump the patch component by **+0.0.1** (for example `1.2.2` → `1.2.3`) for sma
 - `go test -race ./...` on Ubuntu (the race detector needs cgo and a C compiler);
 - a full cross-build of all 9 targets via `scripts/build.sh all`, followed by `go run ./scripts/validate-release -dist dist`, on Ubuntu.
 
+CI installs the current **stable** Go toolchain rather than the `go 1.21` language minimum declared in `go.mod`: Go 1.21/older toolchains emit Mach-O test binaries without `LC_UUID`, which dyld on macOS 26 rejects (`missing LC_UUID load command`). Go 1.25.9+ contains the linker fix. The module still builds with Go 1.21 or newer locally.
+
 ### macOS minimum version
 
 Tash avoids cgo and ships a pure-Go binary. The minimum macOS version is whatever the Go toolchain that builds it supports: **Go 1.21** binaries run on **macOS 10.15 Catalina or later (Intel)** and **macOS 11 Big Sur or later (Apple Silicon)**. Building with Go 1.21 (the version declared in `go.mod`) therefore gives the lowest possible deployment target; newer toolchains may raise it. For older Intel Macs where Docker Desktop is unsupported, the catalog's Docker notes suggest `brew install colima docker docker-compose && colima start`.
@@ -447,7 +449,7 @@ internal/tailscale/     Tailscale CLI inspection, ping, shared locations, DERP r
 internal/snapshot/      background collector combining all data sources
 internal/demo/          animated demo snapshot used by --demo and render --demo
 internal/geo/           offline continent polygons, aspect-correct projection, view math, world map renderer
-internal/sysinfo/       CPU, memory, swap, load, disks, network rates (gopsutil)
+internal/sysinfo/       CPU, memory, swap, load, disks, GPU probe, network rates (gopsutil)
 internal/platform/      OS-specific paths, shell/open helpers, admin detection, WSL detection
 internal/execx/         bounded command execution with timeouts, output caps and child process-tree termination
 internal/version/       product metadata and ldflags-injected build info
@@ -468,9 +470,9 @@ go test -race ./...                                # race detector (requires CGO
 go run ./scripts/validate-release -dist dist       # verify a built release
 ```
 
-The test suite covers the embedded catalog and rendering, UI render matrices across wide, narrow and tiny terminals (down to 1×1), all themes, ASCII mode, compact mode and borderless mode, keybinding normalization, clock timezone/format handling, aspect-correct map projection, plus targeted subsystem tests for Docker, Tailscale, snapshot collection, platform helpers, the Tashnet agent and client, execx timeouts and process-tree termination, and plugins.
+The test suite covers the embedded catalog (42 apps, all Compose templates and fragments) and rendering, UI render matrices across wide, narrow and tiny terminals (down to 1×1), all themes, the true-color theme editor (palette coverage, 8-bit RGB round-trips, saving/loading/removing custom themes), ASCII mode, compact mode and borderless mode, Deck display modes (disk C:/D:/combined/separate, GPU meter, sparklines, network rates), appearance and privacy toggles, keybinding normalization, clock timezone/format handling, aspect-correct map projection, plus targeted subsystem tests for GPU probing, Docker, Tailscale, snapshot collection, platform helpers, the Tashnet agent and client, execx timeouts and process-tree termination, and plugins.
 
-Security and resilience regressions have dedicated tests: plugin symlink containment and environment policy; NAS concurrent quota accounting, atomic replacement failure injection, incomplete-scan error propagation, symlink/path traversal rejection, upload/download cleanup and concurrent uploads; agent read-deadline idle timeouts and slow progressing uploads; inbox file allocation collision retries; Tailscale missing at startup, disappearing before exec and being uninstalled while the dashboard is running; and malformed or timed-out subsystem responses.
+Security and resilience regressions have dedicated tests: plugin symlink containment and environment policy; NAS concurrent quota accounting, atomic replacement failure injection, incomplete-scan error propagation, symlink/path traversal rejection, upload/download cleanup and concurrent uploads; agent read-deadline idle timeouts and slow progressing uploads; inbox file allocation collision retries; Tailscale missing at startup, stopped/needs-login, malformed or timed-out output, disappearing before exec and being uninstalled while the dashboard is running (every page renders without panicking); privacy-mode redaction of emails, hostnames, locations, IPs, paths, network names, file names and plugin details across pages, overlays and ASCII output without changing frame widths; and malformed or timed-out subsystem responses.
 
 A saved visual check can be produced with `tash render --demo --page <page> --width 120 --height 36`.
 

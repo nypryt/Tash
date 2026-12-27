@@ -193,7 +193,7 @@ func (a *App) viewDocker(width, height int) []string {
 			body = append(body, a.styleText("Start Docker Desktop (Windows/macOS) or run:")+" "+fg(a.palette().Secondary).Render("sudo systemctl start docker"))
 		} else {
 			body = append(body, a.styleText("Press ")+boldFG(a.palette().Primary).Render("c")+a.styleText(" to open the Catalog and install Docker."))
-			body = append(body, a.styleMuted("The Catalog also installs Tailscale, Pi-hole, Jellyfin and 27 other apps."))
+			body = append(body, a.styleMuted("The Catalog also installs Tailscale, Pi-hole, Jellyfin and 39 other apps."))
 		}
 		return append(summary, a.box("Docker", DockerStateLabel(ds), width, true, body, maxInt(1, restH-a.boxChromeH()))...)
 	}
