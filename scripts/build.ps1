@@ -32,8 +32,15 @@ if (-not $Version) {
 $Commit = $env:COMMIT
 if (-not $Commit) {
     try {
-        $Commit = (& git rev-parse --short HEAD 2>$null | Select-Object -First 1)
-        if ($LASTEXITCODE -ne 0) { $Commit = $null }
+        # Capture git output before taking the first line; piping straight into
+        # Select-Object -First 1 can stop git early and leave $LASTEXITCODE as
+        # -1, which used to stamp release builds with "dev".
+        $gitOut = & git rev-parse --short HEAD 2>$null
+        if ($LASTEXITCODE -eq 0 -and $gitOut) {
+            $Commit = ([string]($gitOut | Select-Object -First 1)).Trim()
+        } else {
+            $Commit = $null
+        }
     } catch {
         $Commit = $null
     }
