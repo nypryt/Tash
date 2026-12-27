@@ -346,7 +346,8 @@ func TestSettingsCustomizationRowsAndToggles(t *testing.T) {
 		}
 	}
 	required := []string{
-		"theme", "theme_editor", "themes_folder", "gradient", "show_host", "footer_hints",
+		"theme", "theme_editor", "themes_folder", "gradient", "gradient_editor",
+		"show_host", "footer_hints",
 		"disk_mode", "display_gpu", "display_sparklines", "display_net_rates",
 		"plugins_inherit_env", "privacy_enabled", "privacy_email", "privacy_hostnames",
 		"privacy_locations", "privacy_ips", "privacy_paths", "privacy_network",
@@ -430,6 +431,241 @@ func TestSettingsCustomizationRowsAndToggles(t *testing.T) {
 	app.toggleSetting("privacy_email")
 	if app.cfg.Privacy.Email {
 		t.Errorf("toggling privacy field while disabled should turn it off")
+	}
+}
+
+func TestThemeEditorEditsAllPaletteSlots(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("TASH_HOME", home)
+	cfg := demoCfg()
+	cfgPath := filepath.Join(home, "config.json")
+	app := NewApp(cfg, cfgPath, true)
+	app.width, app.height = 120, 36
+	app.openThemeEditor()
+
+	tap := func(s string) {
+		app.updateThemeEditor(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)})
+	}
+
+	baseInitial := app.themeEdit.Base
+	derived := paletteFromAccent(baseInitial)
+	// Select Secondary with the number shortcut; it starts at the derived color.
+	tap("2")
+	if app.themeEdit.slotName() != "secondary" || app.themeEdit.hex() != derived.Secondary {
+		t.Fatalf("selecting secondary loaded %s %s", app.themeEdit.slotName(), app.themeEdit.hex())
+	}
+	// Walk through every editable non-primary slot using the s shortcut.
+	wantColors := map[string]string{
+		"secondary": "#112233",
+		"accent":    "#223344",
+		"good":      "#334455",
+		"warn":      "#445566",
+		"bad":       "#556677",
+	}
+	step := 0
+	for _, slot := range []string{"secondary", "accent", "good", "warn", "bad"} {
+		if app.themeEdit.slotName() != slot {
+			t.Fatalf("slot %d = %s, want %s", step, app.themeEdit.slotName(), slot)
+		}
+		if got := app.themeEdit.hex(); got != paletteSlotHex(derived, slot) {
+			t.Errorf("%s initial draft = %s, want derived %s", slot, got, paletteSlotHex(derived, slot))
+		}
+		hex := wantColors[slot]
+		r, g, b, _ := parseHexRGB(hex)
+		app.themeEdit.setRGB(r, g, b)
+		step++
+		tap("s")
+	}
+	if app.themeEdit.slotName() != "primary" {
+		t.Fatalf("s after bad did not wrap to primary: %s", app.themeEdit.slotName())
+	}
+
+	// Selecting Accent with a number reloads its committed override.
+	tap("3")
+	if app.themeEdit.slotName() != "accent" || app.themeEdit.hex() != "#223344" {
+		t.Errorf("accent override not reloaded: %s %s", app.themeEdit.slotName(), app.themeEdit.hex())
+	}
+	tap("1")
+	app.themeEdit.setRGB(0x0A, 0x14, 0x1E)
+
+	draft := app.themeEdit.draftPalette()
+	if draft.Primary != "#0A141E" {
+		t.Errorf("draft primary = %s", draft.Primary)
+	}
+	if draft.Secondary != "#112233" || draft.Accent != "#223344" || draft.Good != "#334455" ||
+		draft.Warn != "#445566" || draft.Bad != "#556677" {
+		t.Errorf("draft palette overrides not previewed: %+v", draft)
+	}
+	// Slots without an override continue to follow the new primary.
+	fresh := paletteFromAccent("#0A141E")
+	if draft.Text != fresh.Text || draft.Panel != fresh.Panel || draft.Border != fresh.Border {
+		t.Errorf("derived slots did not follow primary: %+v vs %+v", draft, fresh)
+	}
+
+	raw := app.View()
+	checkFrame(t, "theme editor slots", raw, 120, 36)
+	plain := ansi.Strip(raw)
+	for _, want := range []string{
+		"Theme Editor", "Primary", "Secondary", "Accent", "Good", "Warn", "Bad",
+		"#0A141E", "#112233", "#223344", "#334455", "#445566", "#556677",
+		"s / [ ] or 1-6",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("multi-slot theme editor missing %q:\n%s", want, plain)
+		}
+	}
+
+	// Enter prompts for a name and saves all slots into the theme JSON.
+	tap("enter")
+	if app.overlay != overlayPrompt || app.promptAction != "save_theme" {
+		t.Fatalf("enter did not open save prompt: overlay=%v action=%q", app.overlay, app.promptAction)
+	}
+	if app.promptValue != "accent-0a141e" {
+		t.Errorf("suggested theme name = %q, want accent-0a141e", app.promptValue)
+	}
+	if cmd := app.commitPrompt("save_theme", "Slots Demo!"); cmd == nil {
+		t.Fatalf("save_theme returned nil command")
+	}
+	if app.cfg.Theme != "slots-demo" {
+		t.Fatalf("saved theme not applied: %q", app.cfg.Theme)
+	}
+	ct, ok := config.LoadCustomTheme("slots-demo")
+	if !ok {
+		t.Fatal("saved multi-slot theme did not load back")
+	}
+	if ct.Accent != "#0A141E" {
+		t.Errorf("saved accent = %q, want #0A141E", ct.Accent)
+	}
+	if _, hasPrimary := ct.Colors["primary"]; hasPrimary {
+		t.Errorf("primary must be stored as accent, not a colors override: %v", ct.Colors)
+	}
+	if len(ct.Colors) != len(wantColors) {
+		t.Errorf("saved colors = %v, want exactly %d overrides", ct.Colors, len(wantColors))
+	}
+	for slot, want := range wantColors {
+		if ct.Colors[slot] != want {
+			t.Errorf("saved colors[%q] = %q, want %q", slot, ct.Colors[slot], want)
+		}
+	}
+	pal := resolvePalette("slots-demo")
+	if pal.Primary != "#0A141E" || pal.Secondary != "#112233" || pal.Accent != "#223344" ||
+		pal.Good != "#334455" || pal.Warn != "#445566" || pal.Bad != "#556677" {
+		t.Errorf("resolved multi-slot palette mismatch: %+v", pal)
+	}
+	loaded, _, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("Load persisted config: %v", err)
+	}
+	if loaded.Theme != "slots-demo" {
+		t.Errorf("persisted theme = %q, want slots-demo", loaded.Theme)
+	}
+}
+
+func TestThemeEditorSlotOverridesAndLegacyThemes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("TASH_HOME", home)
+	cfg := demoCfg()
+	cfgPath := filepath.Join(home, "config.json")
+	app := NewApp(cfg, cfgPath, true)
+	app.width, app.height = 120, 36
+	tap := func(s string) {
+		app.updateThemeEditor(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)})
+	}
+
+	// Override only Secondary, then edit Primary: untouched slots must follow
+	// the new Primary instead of being frozen as overrides.
+	app.openThemeEditor()
+	tap("2")
+	app.themeEdit.setRGB(0x11, 0x22, 0x33)
+	tap("1")
+	app.themeEdit.setRGB(0x0A, 0x14, 0x1E)
+	tap("enter")
+	app.commitPrompt("save_theme", "follow-primary")
+	ct, ok := config.LoadCustomTheme("follow-primary")
+	if !ok {
+		t.Fatal("follow-primary theme missing")
+	}
+	if ct.Accent != "#0A141E" || ct.Colors["secondary"] != "#112233" {
+		t.Errorf("saved follow-primary = %+v", ct)
+	}
+	if len(ct.Colors) != 1 {
+		t.Errorf("unedited slots should not be stored as overrides: %v", ct.Colors)
+	}
+	fresh := paletteFromAccent("#0A141E")
+	pal := resolvePalette("follow-primary")
+	if pal.Secondary != "#112233" {
+		t.Errorf("secondary override not applied: %s", pal.Secondary)
+	}
+	if pal.Good != fresh.Good || pal.Warn != fresh.Warn || pal.Bad != fresh.Bad || pal.Accent != fresh.Accent {
+		t.Errorf("unedited slots did not follow the new primary: %+v vs %+v", pal, fresh)
+	}
+
+	// Reopening the saved theme and returning Secondary to its derived color
+	// drops the obsolete override. Existing prompt suggestion is preserved.
+	app.cfg.Theme = "follow-primary"
+	app.cfg.Validate()
+	app.openThemeEditor()
+	if app.themeEdit.Base != "#0A141E" {
+		t.Fatalf("reopened seed = %q, want #0A141E", app.themeEdit.Base)
+	}
+	tap("2")
+	if app.themeEdit.hex() != "#112233" {
+		t.Fatalf("reopened secondary draft = %s", app.themeEdit.hex())
+	}
+	r, g, b, _ := parseHexRGB(fresh.Secondary)
+	app.themeEdit.setRGB(r, g, b)
+	tap("enter")
+	if app.promptValue != "follow-primary" {
+		t.Errorf("existing custom theme prompt = %q, want follow-primary", app.promptValue)
+	}
+	app.commitPrompt("save_theme", app.promptValue)
+	ct, ok = config.LoadCustomTheme("follow-primary")
+	if !ok {
+		t.Fatal("overwritten theme missing")
+	}
+	if len(ct.Colors) != 0 {
+		t.Errorf("derived secondary should not stay as an override: %v", ct.Colors)
+	}
+	if got := resolvePalette("follow-primary").Secondary; got != fresh.Secondary {
+		t.Errorf("secondary = %s after reset, want %s", got, fresh.Secondary)
+	}
+
+	// A hand-edited/legacy theme can override non-editable slots and secondary
+	// together; editing in the UI must preserve the untouched panel override.
+	if _, err := config.SaveCustomTheme("legacy", "#112233", map[string]string{
+		"panel": "#010203", "secondary": "#AABBCC",
+	}); err != nil {
+		t.Fatalf("seed legacy theme: %v", err)
+	}
+	legacyCfg := demoCfg()
+	legacyCfg.Theme = "legacy"
+	legacyCfg.Validate()
+	legacyApp := NewApp(legacyCfg, cfgPath, true)
+	legacyApp.width, legacyApp.height = 120, 36
+	legacyApp.openThemeEditor()
+	if legacyApp.themeEdit.Base != "#112233" {
+		t.Fatalf("legacy seed = %q, want #112233", legacyApp.themeEdit.Base)
+	}
+	legacyApp.updateThemeEditor(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	if legacyApp.themeEdit.hex() != "#AABBCC" {
+		t.Fatalf("legacy secondary draft = %s, want #AABBCC", legacyApp.themeEdit.hex())
+	}
+	legacyApp.themeEdit.setRGB(0x10, 0x20, 0x30)
+	legacyApp.updateThemeEditor(tea.KeyMsg{Type: tea.KeyEnter})
+	if legacyApp.promptValue != "legacy" {
+		t.Errorf("legacy prompt = %q, want legacy", legacyApp.promptValue)
+	}
+	legacyApp.commitPrompt("save_theme", legacyApp.promptValue)
+	ct, ok = config.LoadCustomTheme("legacy")
+	if !ok {
+		t.Fatal("legacy theme missing after overwrite")
+	}
+	if ct.Accent != "#112233" || ct.Colors["secondary"] != "#102030" || ct.Colors["panel"] != "#010203" {
+		t.Errorf("legacy overrides not preserved: %+v", ct)
+	}
+	pal = resolvePalette("legacy")
+	if pal.Panel != "#010203" || pal.Secondary != "#102030" {
+		t.Errorf("legacy resolved palette = %+v", pal)
 	}
 }
 

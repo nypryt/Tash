@@ -161,6 +161,71 @@ func applyPaletteSlot(p *Palette, slot, hex string) {
 	}
 }
 
+// paletteSlotHex reads one named palette slot. Unknown slots return "".
+func paletteSlotHex(p Palette, slot string) string {
+	switch strings.ToLower(strings.TrimSpace(slot)) {
+	case "primary":
+		return p.Primary
+	case "secondary":
+		return p.Secondary
+	case "accent":
+		return p.Accent
+	case "good":
+		return p.Good
+	case "warn":
+		return p.Warn
+	case "bad":
+		return p.Bad
+	}
+	return ""
+}
+
+// normalizeHexColor canonicalizes a #RRGGBB color to upper case. Empty or
+// malformed values report false so callers can fall back safely.
+func normalizeHexColor(s string) (string, bool) {
+	s = strings.ToUpper(strings.TrimSpace(s))
+	if len(s) != 7 || s[0] != '#' {
+		return "", false
+	}
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F')) {
+			return "", false
+		}
+	}
+	return s, true
+}
+
+// gradientEndpoints resolves the configured gradient colors, falling back to
+// the supplied theme defaults for any unset or invalid endpoint.
+func (a *App) gradientEndpoints(defFrom, defTo string) (string, string) {
+	from, to := defFrom, defTo
+	if h, ok := normalizeHexColor(a.cfg.GradientFrom); ok {
+		from = h
+	}
+	if h, ok := normalizeHexColor(a.cfg.GradientTo); ok {
+		to = h
+	}
+	if h, ok := normalizeHexColor(from); ok {
+		from = h
+	} else {
+		from = "#8B7BFF"
+	}
+	if h, ok := normalizeHexColor(to); ok {
+		to = h
+	} else {
+		to = "#5EEAD4"
+	}
+	return from, to
+}
+
+// gradientText renders s with the active custom gradient endpoints (or the
+// caller's theme defaults) and the ShowGradient appearance toggle.
+func (a *App) gradientText(s, defFrom, defTo string) string {
+	from, to := a.gradientEndpoints(defFrom, defTo)
+	return gradientText(s, from, to, a.cfg.ShowGradient)
+}
+
 // paletteFromAccent derives every palette slot deterministically from one
 // 24-bit RGB accent color, so all 16.7M accent variants produce a complete,
 // harmonious theme.

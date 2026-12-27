@@ -29,6 +29,8 @@ func (a *App) overlayBoxLines(mainW, mainH int) []string {
 		return a.detailBoxLines(mainW, mainH)
 	case overlayThemeEditor:
 		return a.themeEditorBoxLines(mainW, mainH)
+	case overlayGradientEditor:
+		return a.gradientEditorBoxLines(mainW, mainH)
 	}
 	return nil
 }
@@ -318,7 +320,8 @@ func (a *App) openHelp() {
 	key("← / → or enter", "Change a value: toggle, cycle themes, adjust numbers, run actions")
 	key("Space", "Toggle a setting")
 	para("Settings cover themes plus the true-color theme editor, compact layout, borders, gradients, header hostname and footer hints. The Display section changes the Deck's disk view (C: only, D: only, both combined, both separate) and toggles the GPU meter, sparklines and network rates. Privacy mode blurs sensitive fields per category, and Plugins exposes the restricted-environment toggle.")
-	para("Theme Editor: run :theme editor or choose Custom theme editor in Settings. Arrows / h j k l move hue and saturation on the color wheel, - / + adjust brightness, Tab switches to 8-bit RGB channel editing (every one of the 16.7M accents is reachable), Enter names and exports the theme to the themes folder as JSON, and Esc cancels.")
+	para("Theme Editor: run :theme editor or choose Custom theme editor in Settings. Arrows / h j k l move hue and saturation on the color wheel, - / + adjust brightness, Tab switches to 8-bit RGB channel editing (every one of the 16.7M accents is reachable), s / [ ] or 1-6 choose the palette slot (primary, secondary, accent, good, warn, bad), Enter names and exports the theme to the themes folder as JSON, and Esc cancels. Non-primary slots that differ from the palette derived from primary are saved as colors overrides in the theme JSON; slots left at their derived color keep following primary.")
+	para("Gradient Editor: choose Gradient colors in Settings or run :gradient editor. Start and End stops are edited with the same hue-saturation color wheel, brightness, Tab RGB channel controls and live preview; s / [ ] or 1-2 switch stops, r resets to the active theme's colors, Enter applies and saves gradient_from and gradient_to in config.json, and Esc cancels without changing the gradient.")
 	blank()
 
 	section("PRIVACY MODE")

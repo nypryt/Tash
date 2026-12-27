@@ -50,7 +50,7 @@ func (a *App) aboutBanner(inner int) []string {
 			if i%2 == 1 {
 				from, to = p.Primary, p.Accent
 			}
-			out = append(out, gradientText(l, from, to, a.cfg.ShowGradient))
+			out = append(out, a.gradientText(l, from, to))
 		}
 		return out
 	}
@@ -69,7 +69,7 @@ func (a *App) aboutBanner(inner int) []string {
 			if i%2 == 1 {
 				from, to = p.Primary, p.Accent
 			}
-			out = append(out, gradientText(l, from, to, a.cfg.ShowGradient))
+			out = append(out, a.gradientText(l, from, to))
 		}
 		return out
 	}

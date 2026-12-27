@@ -216,6 +216,8 @@ func TestResetSettingsKeepsTermsAndIdentity(t *testing.T) {
 	cfg.ClockTimezone = "Europe/Stockholm"
 	cfg.Nav.Position = "bottom"
 	cfg.Keymap["help"] = "f"
+	cfg.GradientFrom = "#112233"
+	cfg.GradientTo = "#445566"
 	a := NewApp(cfg, "", true)
 	_ = a.runConfirm("reset_settings")
 	if !a.cfg.TermsAccepted || a.cfg.TermsVersion != "1.0" {
@@ -226,6 +228,9 @@ func TestResetSettingsKeepsTermsAndIdentity(t *testing.T) {
 	}
 	if a.cfg.ClockTimezone != "" || a.cfg.Nav.Position != "left" || a.cfg.Key("help") != "?" {
 		t.Errorf("reset settings did not restore defaults: tz=%q nav=%q help=%q", a.cfg.ClockTimezone, a.cfg.Nav.Position, a.cfg.Key("help"))
+	}
+	if a.cfg.GradientFrom != "" || a.cfg.GradientTo != "" {
+		t.Errorf("reset settings kept custom gradient: %q -> %q", a.cfg.GradientFrom, a.cfg.GradientTo)
 	}
 }
 

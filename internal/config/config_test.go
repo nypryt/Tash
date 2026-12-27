@@ -455,3 +455,56 @@ func TestCustomThemeStorageValidation(t *testing.T) {
 		t.Errorf("unknown theme = %q, want aurora", c.Theme)
 	}
 }
+
+func TestValidateGradientColors(t *testing.T) {
+	// Optional gradient stops are absent by default so old configs keep using
+	// the active theme's colors and serialize without extra keys.
+	c := Default()
+	b, err := json.Marshal(c)
+	if err != nil {
+		t.Fatalf("marshal default config: %v", err)
+	}
+	if strings.Contains(string(b), "gradient_from") || strings.Contains(string(b), "gradient_to") {
+		t.Errorf("default config should omit unset gradient stops: %s", b)
+	}
+
+	// Valid stops are trimmed and normalized to upper-case #RRGGBB.
+	c.GradientFrom = "  #a1b2c3 "
+	c.GradientTo = " #d4e5f6"
+	c.Validate()
+	if c.GradientFrom != "#A1B2C3" || c.GradientTo != "#D4E5F6" {
+		t.Errorf("gradient normalization = %q / %q", c.GradientFrom, c.GradientTo)
+	}
+	b, err = json.Marshal(c)
+	if err != nil {
+		t.Fatalf("marshal custom gradient: %v", err)
+	}
+	if !strings.Contains(string(b), `"gradient_from":"#A1B2C3"`) || !strings.Contains(string(b), `"gradient_to":"#D4E5F6"`) {
+		t.Errorf("custom gradient stops missing from JSON: %s", b)
+	}
+	var loaded Config
+	if err := json.Unmarshal(b, &loaded); err != nil {
+		t.Fatalf("unmarshal custom gradient: %v", err)
+	}
+	loaded.Validate()
+	if loaded.GradientFrom != c.GradientFrom || loaded.GradientTo != c.GradientTo {
+		t.Errorf("gradient round-trip = %q / %q, want %q / %q",
+			loaded.GradientFrom, loaded.GradientTo, c.GradientFrom, c.GradientTo)
+	}
+
+	// Invalid or partial stops are cleared independently so the theme default
+	// fills only the invalid endpoint.
+	c.GradientFrom = "nope"
+	c.GradientTo = "#00ff00"
+	c.Validate()
+	if c.GradientFrom != "" || c.GradientTo != "#00FF00" {
+		t.Errorf("partial gradient validation = %q / %q", c.GradientFrom, c.GradientTo)
+	}
+	for _, bad := range []string{"#12345", "#GGGGGG", "112233", "#11223344"} {
+		c.GradientFrom, c.GradientTo = bad, bad
+		c.Validate()
+		if c.GradientFrom != "" || c.GradientTo != "" {
+			t.Errorf("invalid gradient %q survived validation: %q / %q", bad, c.GradientFrom, c.GradientTo)
+		}
+	}
+}

@@ -173,7 +173,8 @@ func (m *termsModel) View() string {
 	}
 
 	p := m.app.palette()
-	logo := gradientText(m.app.sym("◆ TASH", "TASH"), p.Primary, p.Secondary, true)
+	from, to := m.app.gradientEndpoints(p.Primary, p.Secondary)
+	logo := gradientText(m.app.sym("◆ TASH", "TASH"), from, to, true)
 	crumb := boldFG(p.Text).Render(m.app.txt("Terms & Conditions"))
 	header := hardClip(" "+logo+"  "+fg(p.Faint).Render(m.app.sym("›", ">"))+"  "+crumb, lw)
 

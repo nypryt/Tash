@@ -183,7 +183,9 @@ func (a *App) settingItems() []settingItem {
 		desc: "IANA timezone name for the header clock, for example Europe/Stockholm, America/New_York or UTC. Leave empty (or type system) to use this computer's local time.",
 		hint: "enter timezone or blank for system"})
 	add(settingItem{kind: setToggle, id: "gradient", label: "Gradient accents", value: boolLabel(c.ShowGradient), status: boolStatus(c.ShowGradient),
-		desc: "Blend between theme colors on the header wordmark, About banner and footer accents. Turn off for flat, single-color accents."})
+		desc: "Blend between theme colors on the header wordmark, About banner and Terms header. Turn off for flat, single-color accents."})
+	add(settingItem{kind: setAction, id: "gradient_editor", label: "Gradient colors", value: "Open",
+		desc: "Customize the Tash gradient with a live preview, hue-saturation color wheel and 8-bit RGB editing. Enter applies and saves the Start and End stops to config.json; press r inside the editor to reset to the active theme's colors. Current: " + a.gradientSummary()})
 	add(settingItem{kind: setToggle, id: "show_host", label: "Header hostname", value: boolLabel(c.ShowHost), status: boolStatus(c.ShowHost),
 		desc: "Show this computer's hostname on the right side of the header when the terminal is wide enough."})
 	add(settingItem{kind: setToggle, id: "footer_hints", label: "Footer key hints", value: boolLabel(c.ShowFooterHints), status: boolStatus(c.ShowFooterHints),
@@ -742,6 +744,8 @@ func (a *App) runSettingAction(id string) tea.Cmd {
 	switch id {
 	case "theme_editor":
 		return a.openThemeEditor()
+	case "gradient_editor":
+		return a.openGradientEditor()
 	case "themes_folder":
 		dir, err := config.ThemesDir()
 		if err != nil {
@@ -985,6 +989,21 @@ func (a *App) settingsInfoPanel(w, totalH int) []string {
 			}
 		}
 
+		if row.id == "gradient" || row.id == "gradient_editor" {
+			pal := a.palette()
+			from, to := a.gradientEndpoints(pal.Primary, pal.Secondary)
+			body = append(body, "", a.sectionRule("GRADIENT PREVIEW", -1, inner))
+			barW := clampInt(inner-2, 8, 32)
+			body = append(body, " "+gradientBar(from, to, barW))
+			word := a.sym("◆ TASH", "TASH")
+			if a.cfg.ShowGradient {
+				body = append(body, " "+gradientText(word, from, to, true))
+			} else {
+				body = append(body, " "+boldFG(pal.Primary).Render(word))
+				body = append(body, " "+fg(p.Warn).Render("gradient accents off"))
+			}
+			body = append(body, " "+fg(p.Muted).Render(from+" -> "+to))
+		}
 		if row.id == "theme" {
 			body = append(body, "", a.sectionRule("PALETTE", -1, inner))
 			pal := a.palette()

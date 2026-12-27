@@ -77,6 +77,7 @@ const (
 	overlayPrompt
 	overlayDetail
 	overlayThemeEditor
+	overlayGradientEditor
 )
 
 // installState tracks a catalog operation in flight.
@@ -149,6 +150,7 @@ type App struct {
 	palCacheName  string
 	palCacheSet   bool
 	themeEdit     themeEditorState
+	gradientEdit  gradientEditorState
 	paletteInput  string
 	paletteCursor int
 	promptTitle   string
@@ -909,6 +911,8 @@ func (a *App) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		a.detailScroll = clampInt(a.detailScroll, 0, maxScroll)
 	case overlayThemeEditor:
 		return a, a.updateThemeEditor(msg)
+	case overlayGradientEditor:
+		return a, a.updateGradientEditor(msg)
 	}
 	return a, nil
 }
@@ -1039,6 +1043,7 @@ var paletteCommands = []commandItem{
 	{"settings", "Open Settings"}, {"about", "Open About"},
 	{"refresh", "Refresh all data now"}, {"theme", "Cycle color themes"},
 	{"theme editor", "Create a custom true-color theme in the color wheel editor"},
+	{"gradient editor", "Customize the Tash gradient colors with a live preview"},
 	{"themes", "Open the custom themes folder"},
 	{"privacy", "Toggle privacy mode (blur sensitive info)"},
 	{"disk c", "Deck disk meter: C: only"},
@@ -1099,6 +1104,8 @@ func (a *App) runCommand(id string) tea.Cmd {
 		return a.cycleTheme()
 	case "theme editor":
 		return a.openThemeEditor()
+	case "gradient editor":
+		return a.openGradientEditor()
 	case "themes":
 		dir, err := config.ThemesDir()
 		if err != nil {
@@ -1154,7 +1161,7 @@ func (a *App) cycleTheme() tea.Cmd {
 			break
 		}
 	}
-	a.cfg.Theme = "" 
+	a.cfg.Theme = ""
 	if len(themes) > 0 {
 		a.cfg.Theme = themes[(idx+1)%len(themes)]
 	}
@@ -1184,7 +1191,8 @@ func (a *App) commitPrompt(action, value string) tea.Cmd {
 		if isBuiltinTheme(name) {
 			return a.setToast("Theme name \"" + name + "\" is reserved for a built-in theme")
 		}
-		path, err := config.SaveCustomTheme(name, a.themeEdit.hex(), nil)
+		accent, colors := a.themeEdit.saved()
+		path, err := config.SaveCustomTheme(name, accent, colors)
 		if err != nil {
 			return a.setToast("Could not save theme: " + err.Error())
 		}

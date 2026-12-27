@@ -179,6 +179,8 @@ func TestPrivacyHeaderBadgeAcrossWidths(t *testing.T) {
 	noGrad := privacyEnabledCfg()
 	noGrad.ShowGradient = false
 	noGrad.ShowHost = false
+	noGrad.GradientFrom = "#FF0000"
+	noGrad.GradientTo = "#00FF00"
 	raw := RenderDemo(noGrad, "deck", 120, 36)
 	lines := checkFrame(t, "nograd", raw, 120, 36)
 	headerRaw := lines[0]
@@ -190,6 +192,9 @@ func TestPrivacyHeaderBadgeAcrossWidths(t *testing.T) {
 	}
 	if !strings.Contains(headerRaw, "TASH") {
 		t.Errorf("ShowGradient=false should render the logo as one flat styled run, got %q", headerRaw)
+	}
+	if strings.Contains(headerRaw, "38;2;255;0;0") || strings.Contains(headerRaw, "38;2;0;255;0") {
+		t.Errorf("ShowGradient=false header should ignore configured gradient colors: %q", headerRaw)
 	}
 	if gradRaw := RenderDemo(cfgOn, "deck", 120, 36); strings.Contains(strings.Split(gradRaw, "\n")[0], "TASH") {
 		t.Errorf("ShowGradient=true should paint the logo glyph by glyph")
@@ -406,6 +411,8 @@ func TestPrivacyOverlaysAndASCII(t *testing.T) {
 	home := privacyHome(t)
 	forceTrueColor(t)
 	cfg := privacyEnabledCfg()
+	cfg.GradientFrom = "#FF0000"
+	cfg.GradientTo = "#00FF00"
 	cfgPath := filepath.Join(home, "verysecretconfigfolder", "config.json")
 	homeName := filepath.Base(home)
 	sensitive := []string{
@@ -477,6 +484,13 @@ func TestPrivacyOverlaysAndASCII(t *testing.T) {
 	check("theme-editor", a)
 
 	a = newApp()
+	a.openGradientEditor()
+	if a.overlay != overlayGradientEditor {
+		t.Fatalf("gradient editor did not open")
+	}
+	check("gradient-editor", a)
+
+	a = newApp()
 	a.active = PageNetwork
 	a.netCursor = 0
 	if entries := a.netEntries(); len(entries) > 0 {
@@ -497,6 +511,8 @@ func TestPrivacyOverlaysAndASCII(t *testing.T) {
 	// ASCII mode must neither emit non-ASCII runes nor leak sensitive values.
 	asciiCfg := privacyEnabledCfg()
 	asciiCfg.UseUnicode = false
+	asciiCfg.GradientFrom = "#FF0000"
+	asciiCfg.GradientTo = "#00FF00"
 	for _, page := range PageList() {
 		for _, sz := range [][2]int{{80, 24}, {120, 36}} {
 			out := RenderDemo(asciiCfg, page, sz[0], sz[1])

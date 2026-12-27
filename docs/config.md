@@ -151,7 +151,7 @@ The root is created with owner-only permissions (`0700`). `config.json` is writt
 }
 ```
 
-Optional keys are omitted when empty: `terms_version`, `clock_timezone`, `tashnet.key`, `tashnet.inbox`, `nas.directory`, `plugins.directory`, `plugins.inherit_env` (omitted when `false`), `locations`, `disabled_plugins` and `plugin_config`.
+Optional keys are omitted when empty: `terms_version`, `clock_timezone`, `gradient_from`, `gradient_to`, `tashnet.key`, `tashnet.inbox`, `nas.directory`, `plugins.directory`, `plugins.inherit_env` (omitted when `false`), `locations`, `disabled_plugins` and `plugin_config`.
 
 ## Field reference
 
@@ -166,7 +166,8 @@ Optional keys are omitted when empty: `terms_version`, `clock_timezone`, `tashne
 | `animations` | bool | `true` | Animated spinner while refreshing, installing or running plugins. Turn off for a still dashboard. |
 | `use_unicode` | bool | `true` | Unicode box drawing and monochrome symbols. Set `false` for strict ASCII terminals; `--ascii` does the same for one run. |
 | `show_borders` | bool | `true` | Titled panel borders. `false` reclaims two rows per panel. |
-| `show_gradient` | bool | `true` | Blend between theme colors on the header wordmark and About banner. `false` renders them as flat bold text instead. |
+| `show_gradient` | bool | `true` | Blend between theme colors on the header wordmark, About banner and Terms header. `false` renders the header and About banner as flat bold text instead; the gradient editor still previews full color with a warning. |
+| `gradient_from` / `gradient_to` | string / string | absent (`#RRGGBB`) | Optional custom gradient Start and End stop colors, normalized to uppercase `#RRGGBB`. Empty or invalid stops fall back to the active theme's Primary → Secondary colors. Edit with `:gradient editor` or Settings → Gradient colors. |
 | `show_host` | bool | `true` | Show this computer's hostname on the right side of the header when the terminal is wide enough. |
 | `show_footer_hints` | bool | `true` | Show context-sensitive key hints along the bottom row. `false` hides them; toasts still appear. |
 | `display` | object | see defaults | Deck display controls: disk mode, GPU meter, sparklines and network rates; see below. |
@@ -401,7 +402,7 @@ All commands accept `--config PATH` to operate on a different file. Exit codes a
 
 Settings writes `config.json` immediately after every change. Sections and actions:
 
-- **Appearance** — theme, compact layout, Unicode symbols, panel borders, header clock, clock format, clock timezone, navigation bar position (left/right/top/bottom), animations, background refresh, auto-hide unused cards.
+- **Appearance** — theme, custom theme editor, compact layout, Unicode symbols, panel borders, header clock, clock format, clock timezone, navigation bar position (left/right/top/bottom), animations, background refresh, gradient accents (on/off), gradient colors editor, header hostname, footer key hints, auto-hide unused cards.
 - **Modules** — Tailscale, Tashnet, Docker, App Catalog, Plugins, Device Map, NAS.
 - **Deck Cards** — show/hide each card; `K`/`J` reorder.
 - **Device Map** — relays, labels, grid, auto-fit.
@@ -454,6 +455,8 @@ The default navigation bar sits on the left on wide terminals; set `nav.position
 | Prompt | Standard line editing; `Enter` submit, `Esc` cancel. Key-rebinding prompts accept a typed character, a key name, or a key combination. |
 | Confirm | `y` or `Enter` confirm; `n`, `Esc` or `q` cancel. |
 | Detail / logs / help | `↑`/`↓` or `j`/`k` scroll · `PgUp`/`b` and `PgDn`/`Space`/`f` page · `g`/`Home` top · `G`/`End` bottom · `Esc`/`q`/`Enter` close. |
+| Theme editor | Arrows or `h`/`j`/`k`/`l` move hue (←→) and saturation (↑↓) · `-`/`+` brightness · `Tab` switches wheel/RGB channel editing · `s`/`[`/`]` or `1`–`6` choose slot (`primary`, `secondary`, `accent`, `good`, `warn`, `bad`) · `Enter` prompts for a name and saves · `Esc` cancels. |
+| Gradient editor | Same hue × saturation wheel, brightness and `Tab` RGB controls · `s`/`[`/`]` or `1`/`2` choose Start or End stop · `r` resets to the active theme's colors · `Enter` applies and saves `gradient_from`/`gradient_to` · `Esc` cancels. |
 
 Terminals smaller than **64×16** show a “too small” message instead of the dashboard. At widths below **92** the sidebar is replaced by a compact navigation strip (sides become horizontal strips). Long footer hints wrap onto up to three lines instead of being clipped, and every rendered line leaves the terminal's final column untouched to avoid wrap corruption.
 
@@ -461,8 +464,8 @@ Terminals smaller than **64×16** show a “too small” message instead of the 
 
 The palette accepts:
 
-- Pages: `deck`, `network`, `docker`, `catalog`, `map`, `plugins`, `settings`, `about`.
-- Actions: `refresh`, `theme`, `agent`, `key`, `help`, `quit`.
+- Pages: `deck`, `network`, `docker`, `catalog`, `map`, `nas`, `plugins`, `settings`, `about`.
+- Actions: `refresh`, `theme`, `theme editor`, `gradient editor`, `themes`, `privacy`, `disk c`, `disk d`, `disk combined`, `disk separate`, `gpu`, `agent`, `key`, `help`, `quit`.
 - Plugins: `plugin run`, `plugin sample`, `plugin reload`.
 
 ## TUI flags
@@ -494,22 +497,37 @@ Open the editor with `:theme editor` or Settings → Custom theme editor. It ren
 {
   "name": "ocean_blue",
   "accent": "#0CC84D",
-  "colors": {}
+  "colors": {
+    "secondary": "#1E88E5",
+    "accent": "#FFB300"
+  }
 }
 ```
 
 - `name` must be a lower-case slug (`a–z`, `0–9`, `_`, `-`, 1–32 characters); built-in theme names are reserved.
-- `accent` is a `#RRGGBB` color. The remaining 20 palette slots are derived deterministically from its hue, saturation and brightness, so a single accent produces a complete readable theme.
-- Optional `colors` overrides individual palette slots (`accent`, `primary`, `secondary`, `text`, `muted`, `faint`, `panel`, `panel_alt`, `border`, `focus`, `selection`, `good`, `warn`, `bad`, `cpu`, `mem`, `disk`, `net_rx`, `net_tx`).
+- `accent` is a `#RRGGBB` color. The remaining palette slots are derived deterministically from its hue, saturation and brightness, so a single accent produces a complete readable theme.
+- Press `s`/`[`/`]` or `1`–`6` to switch between the six editable palette slots: `primary`, `secondary`, `accent`, `good`, `warn` and `bad`. `primary` is the seed accent (stored as `accent` in the JSON); the other slots start at the colors derived from it. A non-primary slot is saved as a `colors` override only when its chosen color differs from the color derived from `primary`, so slots you leave untouched keep following `primary` when you change the seed.
+- Optional `colors` overrides accept any palette slot: `primary`, `secondary`, `accent`, `good`, `warn`, `bad`, `text`, `muted`, `faint`, `border`, `focus`, `selection`, `on_selection`, `panel`, `panel_alt`, `land`, `ocean`, `grid`, `relay`, `track`. Hand-edited custom themes may therefore override slots beyond the six exposed in the editor; those extra overrides are preserved when the theme is saved again from the editor.
 - Files are written atomically with owner-only permissions; corrupt or invalid files are ignored, and unknown or removed custom themes fall back to `aurora`.
 
 Custom themes appear in Settings theme cycling, `tash render --themes`, `--theme NAME` and `tash config validate`. Use Settings → Custom themes folder (or `:themes`) to open the folder in your file manager and export/copy themes.
+
+### Custom gradient colors
+
+The Tash gradient is used on the header wordmark, the About banner and the Terms header. By default it runs from the active theme's `Primary` to its `Secondary` color. Open the live editor with `:gradient editor` or Settings → Gradient colors (the Settings row also shows a live preview):
+
+- Start and End stops use the same 24-bit hue × saturation color wheel, brightness controls and `Tab` RGB channel editing as the theme editor, with a live blended bar and wordmark preview.
+- `s`/`[`/`]` or `1`/`2` switch between the Start and End stops.
+- `r` resets both stops to the active theme's `Primary` and `Secondary` colors.
+- `Enter` applies the stops, sets `show_gradient` behavior unchanged, and saves normalized `gradient_from` and `gradient_to` (`#RRGGBB`) to `config.json` (or clears them when reset to theme colors). `Esc` cancels without changing the config.
+- Set `"show_gradient": false` to keep flat accents on the header and About banner; the gradient editor and Settings preview still show the full-color gradient with a notice that gradient accents are off. The Terms header keeps its gradient.
 
 ## Validation and recovery
 
 `config.Validate` is applied on load and before every save:
 
 - Unknown themes (neither built-in nor a valid custom theme in `themes/`) fall back to `aurora`.
+- `gradient_from` and `gradient_to` are trimmed and normalized to uppercase `#RRGGBB`; empty or invalid values are cleared so the gradient follows the active theme.
 - An invalid `display.disk_mode` resets to `c`.
 - If `privacy.enabled` is true with no blur categories selected, all categories are turned on.
 - `version` below 1 becomes 1, then version 1 files are migrated to schema **2** with `modules.nas = true` (so existing installs keep the NAS page). Lower/unknown schema versions are raised to 2.

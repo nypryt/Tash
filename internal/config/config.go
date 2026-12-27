@@ -176,6 +176,8 @@ type Config struct {
 	ClockFormat     string                    `json:"clock_format,omitempty"`
 	ClockTimezone   string                    `json:"clock_timezone,omitempty"`
 	ShowGradient    bool                      `json:"show_gradient"`
+	GradientFrom    string                    `json:"gradient_from,omitempty"`
+	GradientTo      string                    `json:"gradient_to,omitempty"`
 	ShowHost        bool                      `json:"show_host"`
 	ShowFooterHints bool                      `json:"show_footer_hints"`
 	RefreshSeconds  int                       `json:"refresh_seconds"`
@@ -390,6 +392,16 @@ func (c *Config) Validate() {
 	c.Theme = strings.ToLower(strings.TrimSpace(c.Theme))
 	if !IsValidTheme(c.Theme) {
 		c.Theme = "aurora"
+	}
+	// Custom gradient endpoints are optional; empty means the active theme's
+	// Primary -> Secondary colors. Invalid values fall back to the theme.
+	c.GradientFrom = strings.ToUpper(strings.TrimSpace(c.GradientFrom))
+	if c.GradientFrom != "" && !themeHexRe.MatchString(c.GradientFrom) {
+		c.GradientFrom = ""
+	}
+	c.GradientTo = strings.ToUpper(strings.TrimSpace(c.GradientTo))
+	if c.GradientTo != "" && !themeHexRe.MatchString(c.GradientTo) {
+		c.GradientTo = ""
 	}
 	validDisk := false
 	for _, m := range DiskModes {

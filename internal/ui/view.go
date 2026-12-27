@@ -156,7 +156,7 @@ func hardClip(s string, w int) string {
 func (a *App) renderHeader(width int) string {
 	p := a.palette()
 	logoPlain := a.sym("◆ TASH", "TASH")
-	logo := gradientText(logoPlain, p.Primary, p.Secondary, a.cfg.ShowGradient)
+	logo := a.gradientText(logoPlain, p.Primary, p.Secondary)
 	if !a.cfg.ShowGradient {
 		logo = boldFG(p.Primary).Render(logoPlain)
 	}
@@ -353,7 +353,9 @@ func (a *App) footerHintPairs() []string {
 	case overlayDetail:
 		return []string{"↑↓ j/k", "scroll", "pgup/pgdn", "page", "g/G", "start/end", "esc", "close"}
 	case overlayThemeEditor:
-		return []string{"arrows/hjkl", "hue / saturation", "+/-", "brightness", "tab", "RGB", "enter", "save", "esc", "cancel"}
+		return []string{"arrows/hjkl", "hue / saturation", "+/-", "brightness", "s / 1-6", "slot", "tab", "RGB", "enter", "save", "esc", "cancel"}
+	case overlayGradientEditor:
+		return []string{"arrows/hjkl", "hue / saturation", "+/-", "brightness", "s / 1-2", "stop", "tab", "RGB", "r", "reset", "enter", "apply", "esc", "cancel"}
 	}
 	return a.pageHintPairs()
 }
