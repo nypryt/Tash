@@ -24,6 +24,7 @@ files through a small authenticated agent.
 Commands:
   status [--json]              Show key state, agent state, peers and messages
   key [--new] [--show] [--json] Show the network ID, or generate a new key
+  webcode                      Print your login code for the website
   ping <host>                  Tailscale ping a device
   stats <ip>                   Fetch CPU/memory stats from a peer agent
   message <ip> <text...>       Send a message to a peer
@@ -46,6 +47,8 @@ func cmdNet(args []string) int {
 		return netStatus(args[1:])
 	case "key", "keys":
 		return netKey(args[1:])
+	case "webcode":
+		return netWebcode(args[1:])
 	case "ping":
 		return netPing(args[1:])
 	case "stats":
