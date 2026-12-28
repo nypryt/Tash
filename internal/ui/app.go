@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,6 +36,7 @@ const (
 	PageDeck Page = iota
 	PageNetwork
 	PageDocker
+	PagePiHole
 	PageCatalog
 	PageMap
 	PageNAS
@@ -44,14 +46,16 @@ const (
 )
 
 var pageTitles = map[Page]string{
-	PageDeck: "Deck", PageNetwork: "Network", PageDocker: "Docker", PageCatalog: "Catalog",
-	PageMap: "Map", PageNAS: "NAS", PagePlugins: "Plugins", PageSettings: "Settings", PageAbout: "About",
+	PageDeck: "Deck", PageNetwork: "Network", PageDocker: "Docker", PagePiHole: "Pi-hole",
+	PageCatalog: "Catalog", PageMap: "Map", PageNAS: "NAS", PagePlugins: "Plugins",
+	PageSettings: "Settings", PageAbout: "About",
 }
 
 var pageIcons = map[Page][2]string{
 	PageDeck:     {"◈", "*"},
 	PageNetwork:  {"⇄", "~"},
 	PageDocker:   {"▣", "#"},
+	PagePiHole:   {"⊘", "P"},
 	PageCatalog:  {"▤", "+"},
 	PageMap:      {"◎", "@"},
 	PageNAS:      {"▦", "N"},
@@ -78,6 +82,7 @@ const (
 	overlayDetail
 	overlayThemeEditor
 	overlayGradientEditor
+	overlaySearch
 )
 
 // installState tracks a catalog operation in flight.
@@ -153,6 +158,10 @@ type App struct {
 	gradientEdit  gradientEditorState
 	paletteInput  string
 	paletteCursor int
+	searchInput   string
+	searchCursor  int
+	updateBusy    bool
+	updateNotice  string
 	promptTitle   string
 	promptHint    string
 	promptValue   string
@@ -251,6 +260,9 @@ func (a *App) navItems() []NavItem {
 	if a.cfg.Modules.Docker {
 		add(PageDocker)
 	}
+	if a.cfg.Modules.PiHole {
+		add(PagePiHole)
+	}
 	if a.cfg.Modules.Catalog {
 		add(PageCatalog)
 	}
@@ -276,6 +288,15 @@ func (a *App) navByNum(n int) (Page, bool) {
 		}
 	}
 	return PageDeck, false
+}
+
+// navKeyLabel renders a page number as the key that jumps to it. The tenth
+// page is reached with 0 so every page stays a single key press.
+func navKeyLabel(n int) string {
+	if n == 10 {
+		return "0"
+	}
+	return strconv.Itoa(n)
 }
 
 func (a *App) navHas(p Page) bool {
@@ -678,6 +699,32 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, tea.Batch(cmds...)
 
+	case piholeActionMsg:
+		if msg.err != nil {
+			return a, a.setToast("Pi-hole: " + msg.err.Error())
+		}
+		state := "enabled"
+		if !msg.enabled {
+			state = "disabled"
+		}
+		cmds := []tea.Cmd{a.setToast("Pi-hole blocking " + state)}
+		cmds = append(cmds, a.requestRefresh(false))
+		return a, tea.Batch(cmds...)
+
+	case nasPreviewMsg:
+		if msg.err != nil {
+			return a, a.setToast("Preview failed: " + msg.err.Error())
+		}
+		if msg.path != "" {
+			if cmd := a.previewLocalNASFile(msg.path); cmd != nil {
+				return a, cmd
+			}
+		}
+		return a, nil
+
+	case updateCheckMsg:
+		return a, a.handleUpdateCheck(msg)
+
 	case openErrMsg:
 		if msg.err != nil {
 			return a, a.setToast("Could not open: " + msg.err.Error())
@@ -744,38 +791,25 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return a.handleOverlayKey(msg)
 	}
 
-	if key == a.cfg.Key("quit") {
-		a.quitting = true
-		a.cancel()
-		if a.agent != nil && a.agent.Running() {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = a.agent.Stop(ctx)
-			cancel()
+	// Global actions always win so every rebindable key works everywhere,
+	// including digits, arrows and keys that pages also use.
+	globalActions := []string{"quit", "help", "palette", "search", "refresh", "theme", "nav_next", "nav_prev"}
+	for _, id := range globalActions {
+		if keyMatches(a.cfg.Key(id), key) {
+			return a, a.runGlobalAction(id)
 		}
-		return a, tea.Quit
 	}
-	if key == a.cfg.Key("help") {
-		a.openHelp()
-		return a, nil
+	// Page-scoped bindings take priority over that page's fixed navigation and
+	// editing keys (for example rebinding NAS open to "up" still opens files).
+	if id := a.pageActionForKey(key); id != "" {
+		return a, a.runPageAction(id)
 	}
-	if key == a.cfg.Key("palette") {
-		a.openPalette()
-		return a, nil
-	}
-	if key == a.cfg.Key("refresh") {
-		return a, a.requestRefresh(true)
-	}
-	if key == a.cfg.Key("theme") {
-		return a, a.cycleTheme()
-	}
-	if key == a.cfg.Key("nav_next") {
-		return a, a.cyclePage(1)
-	}
-	if key == a.cfg.Key("nav_prev") {
-		return a, a.cyclePage(-1)
-	}
-	if len(key) == 1 && key[0] >= '1' && key[0] <= '9' {
-		if p, ok := a.navByNum(int(key[0] - '0')); ok {
+	if len(key) == 1 && key[0] >= '0' && key[0] <= '9' {
+		n := int(key[0] - '0')
+		if n == 0 {
+			n = 10
+		}
+		if p, ok := a.navByNum(n); ok {
 			return a, a.gotoPage(p)
 		}
 		return a, nil
@@ -810,8 +844,93 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		cmd = a.updateSettings(msg)
 	case PageAbout:
 		cmd = a.updateAbout(key)
+	case PagePiHole:
+		cmd = a.updatePiHole(key)
 	}
 	return a, cmd
+}
+
+// keyMatches reports whether a key event satisfies a normalized binding.
+// Both sides are normalized so aliases reported by Bubble Tea (for example
+// ctrl+h for the backspace control code) still trigger the bound action.
+func keyMatches(bound, actual string) bool {
+	if bound == "" || actual == "" {
+		return false
+	}
+	if actual == bound {
+		return true
+	}
+	if n := config.NormalizeKey(actual); n != "" && n == bound {
+		return true
+	}
+	return config.NormalizeKey(bound) == actual
+}
+
+// runGlobalAction executes one of the always-available KeyActions.
+func (a *App) runGlobalAction(id string) tea.Cmd {
+	switch id {
+	case "quit":
+		a.quitting = true
+		a.cancel()
+		if a.agent != nil && a.agent.Running() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = a.agent.Stop(ctx)
+			cancel()
+		}
+		return tea.Quit
+	case "help":
+		a.openHelp()
+		return nil
+	case "palette":
+		a.openPalette()
+		return nil
+	case "search":
+		a.openSearch()
+		return nil
+	case "refresh":
+		return a.requestRefresh(true)
+	case "theme":
+		return a.cycleTheme()
+	case "nav_next":
+		return a.cyclePage(1)
+	case "nav_prev":
+		return a.cyclePage(-1)
+	}
+	return nil
+}
+
+// pageActionForKey returns the page-scoped action bound to key on the active
+// page, if any.
+func (a *App) pageActionForKey(key string) string {
+	var ids []string
+	switch a.active {
+	case PageCatalog:
+		ids = []string{"catalog_search"}
+	case PageNAS:
+		ids = []string{"nas_quota", "nas_upload", "nas_newdir", "nas_delete", "nas_open", "nas_device", "nas_toggle"}
+	case PagePiHole:
+		ids = []string{"pihole_refresh", "pihole_toggle", "pihole_open"}
+	}
+	for _, id := range ids {
+		if keyMatches(a.cfg.Key(id), key) {
+			return id
+		}
+	}
+	return ""
+}
+
+// runPageAction executes a page-scoped bound action by its action ID.
+func (a *App) runPageAction(id string) tea.Cmd {
+	switch id {
+	case "catalog_search":
+		a.openPrompt("Search Catalog", "Type part of an app name, tagline, tag or description. Leave empty to show every app.", a.catQuery, "catalog_search")
+		return nil
+	case "nas_quota", "nas_upload", "nas_newdir", "nas_delete", "nas_open", "nas_device", "nas_toggle":
+		return a.runNASAction(id)
+	case "pihole_refresh", "pihole_toggle", "pihole_open":
+		return a.runPiHoleAction(id)
+	}
+	return nil
 }
 
 func (a *App) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -913,6 +1032,8 @@ func (a *App) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return a, a.updateThemeEditor(msg)
 	case overlayGradientEditor:
 		return a, a.updateGradientEditor(msg)
+	case overlaySearch:
+		return a, a.updateSearchKey(msg)
 	}
 	return a, nil
 }
@@ -1036,7 +1157,8 @@ type commandItem struct {
 
 var paletteCommands = []commandItem{
 	{"deck", "Open the Deck"}, {"network", "Open Network (Tailscale & Tashnet)"},
-	{"docker", "Open Docker"}, {"catalog", "Open App Catalog"},
+	{"docker", "Open Docker"}, {"pihole", "Open Pi-hole DNS stats and blocking controls"},
+	{"catalog", "Open App Catalog"},
 	{"map", "Open the world Device Map"},
 	{"nas", "Open the Tashnet NAS (shared storage)"},
 	{"plugins", "Open Plugins"},
@@ -1056,6 +1178,8 @@ var paletteCommands = []commandItem{
 	{"plugin run", "Run the selected plugin now"},
 	{"plugin sample", "Create the sample plugin"},
 	{"plugin reload", "Rescan the plugins folder"},
+	{"check update", "Check GitHub for the latest Tash version and download source"},
+	{"beta release", "Toggle the beta release channel (preview branch)"},
 	{"help", "Show keyboard shortcuts and help"},
 	{"quit", "Quit Tash"},
 }
@@ -1098,6 +1222,8 @@ func (a *App) runCommand(id string) tea.Cmd {
 		return a.gotoPage(PageSettings)
 	case "about":
 		return a.gotoPage(PageAbout)
+	case "pihole":
+		return a.gotoPage(PagePiHole)
 	case "refresh":
 		return a.requestRefresh(true)
 	case "theme":
@@ -1141,6 +1267,10 @@ func (a *App) runCommand(id string) tea.Cmd {
 		return a.createSamplePlugin()
 	case "plugin reload":
 		return a.reloadPlugins()
+	case "check update":
+		return a.checkForUpdate()
+	case "beta release":
+		return a.toggleSetting("beta_release")
 	case "help":
 		a.openHelp()
 		return nil
@@ -1227,10 +1357,10 @@ func (a *App) commitPrompt(action, value string) tea.Cmd {
 			return a.setToast("That key cannot be used")
 		}
 		if reservedBinding(k) {
-			return a.setToast("Key \"" + config.KeyLabel(k) + "\" is reserved for navigation")
+			return a.setToast("Key \"" + config.KeyLabel(k) + "\" is reserved — Ctrl+C always quits")
 		}
 		for other, bound := range a.cfg.Keymap {
-			if other != id && bound == k {
+			if other != id && config.NormalizeKey(bound) == k {
 				label := other
 				if oka, ok := config.KeyActionByID(other); ok {
 					label = oka.Label
@@ -1268,6 +1398,34 @@ func (a *App) commitPrompt(action, value string) tea.Cmd {
 		restart := a.restartAgentIfRunning()
 		text := a.setToast("Tashnet device name set to " + value)
 		return tea.Batch(cmd, restart, text)
+	case action == "set_pihole_url":
+		raw := strings.TrimSpace(value)
+		tmp := a.cfg
+		tmp.PiHole.URL = raw
+		tmp.Validate()
+		if raw != "" && tmp.PiHole.URL == "" {
+			return a.setToast("Invalid Pi-hole URL — use http:// or https:// with a host name or IP")
+		}
+		a.cfg.PiHole.URL = tmp.PiHole.URL
+		label := "cleared"
+		if a.cfg.PiHole.URL != "" {
+			label = a.cfg.PiHole.URL
+		}
+		return tea.Batch(a.settingsChanged("Pi-hole URL: "+label), a.requestRefresh(true))
+	case action == "set_pihole_token":
+		a.cfg.PiHole.APIToken = strings.TrimSpace(value)
+		label := "cleared"
+		if a.cfg.PiHole.APIToken != "" {
+			label = "updated"
+		}
+		return tea.Batch(a.settingsChanged("Pi-hole API token "+label), a.requestRefresh(true))
+	case action == "set_pihole_password":
+		a.cfg.PiHole.Password = strings.TrimSpace(value)
+		label := "cleared"
+		if a.cfg.PiHole.Password != "" {
+			label = "updated"
+		}
+		return tea.Batch(a.settingsChanged("Pi-hole password "+label), a.requestRefresh(true))
 	case action == "nas_quota":
 		if a.demo {
 			return a.setToast("Demo mode — NAS changes are simulated")

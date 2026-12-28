@@ -8,6 +8,7 @@ import (
 
 	"tash.dev/tash/internal/config"
 	"tash.dev/tash/internal/docker"
+	"tash.dev/tash/internal/pihole"
 	"tash.dev/tash/internal/plugins"
 	"tash.dev/tash/internal/sysinfo"
 	"tash.dev/tash/internal/tailscale"
@@ -21,6 +22,7 @@ type Snapshot struct {
 	Docker         docker.Status          `json:"docker"`
 	Tailscale      tailscale.Status       `json:"tailscale"`
 	Tashnet        tashnet.Status         `json:"tashnet"`
+	PiHole         pihole.Status          `json:"pihole"`
 	Plugins        []plugins.Widget       `json:"plugins,omitempty"`
 	PluginStatuses []plugins.PluginStatus `json:"-"`
 	Warnings       []string               `json:"warnings,omitempty"`
@@ -39,6 +41,7 @@ var (
 	collectDocker    = docker.Collect
 	collectTailscale = tailscale.Collect
 	collectTashnet   = tashnet.Collect
+	collectPiHole    = pihole.Collect
 )
 
 func (c *Collector) Collect(ctx context.Context) Snapshot {
@@ -102,6 +105,17 @@ func (c *Collector) Collect(ctx context.Context) Snapshot {
 			mu.Lock()
 			snap.Plugins = widgets
 			snap.PluginStatuses = statuses
+			mu.Unlock()
+		}()
+	}
+
+	if cfg.Modules.PiHole {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ps := collectPiHole(ctx, cfg)
+			mu.Lock()
+			snap.PiHole = ps
 			mu.Unlock()
 		}()
 	}

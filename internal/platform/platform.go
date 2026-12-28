@@ -189,6 +189,46 @@ func OpenCommand(target string) (string, []string) {
 
 func BrowserCommand(url string) (string, []string) { return OpenCommand(url) }
 
+// GUIOpenCommand returns the command that opens target with the user's
+// default GUI application, or ok=false when no desktop opener is available
+// (for example a headless Linux session without xdg-open). Callers that
+// preview media should silently do nothing when ok is false.
+func GUIOpenCommand(target string) (string, []string, bool) {
+	if strings.TrimSpace(target) == "" {
+		return "", nil, false
+	}
+	if IsWindows() {
+		if isURL(target) {
+			if p := Which("rundll32", "rundll32.exe"); p != "" {
+				return p, []string{"url.dll,FileProtocolHandler", target}, true
+			}
+			return "", nil, false
+		}
+		if p := Which("explorer.exe", "explorer"); p != "" {
+			return p, []string{target}, true
+		}
+		return "", nil, false
+	}
+	if IsDarwin() {
+		if p := Which("open"); p != "" {
+			return p, []string{target}, true
+		}
+		return "", nil, false
+	}
+	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" && os.Getenv("WSL_DISTRO_NAME") == "" {
+		return "", nil, false
+	}
+	if p := Which("xdg-open"); p != "" {
+		return p, []string{target}, true
+	}
+	if os.Getenv("WSL_DISTRO_NAME") != "" {
+		if p := Which("wslview", "explorer.exe"); p != "" {
+			return p, []string{target}, true
+		}
+	}
+	return "", nil, false
+}
+
 func isURL(s string) bool {
 	l := strings.ToLower(s)
 	return strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://")

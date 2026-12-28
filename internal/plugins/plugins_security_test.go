@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -143,5 +144,62 @@ $id = if ($env:TASH_PLUGIN_ID) { $env:TASH_PLUGIN_ID } else { "missing" }
 	}
 	if got := res.Widgets[0].Value; !strings.HasPrefix(got, "host-secret-value|manifest-ok|envprobe") {
 		t.Fatalf("inherit_env plugin environment = %q", got)
+	}
+}
+
+func TestPluginCollectSingleFlight(t *testing.T) {
+	cfg := testConfig(t)
+	dir := cfg.PluginDir()
+	pluginDir := filepath.Join(dir, "slowprobe")
+	if err := os.MkdirAll(pluginDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	entry := "probe.sh"
+	script := "#!/bin/sh\nprintf 'run\\n' >> runs.txt\nsleep 0.4\nprintf '{\"widgets\":[{\"title\":\"sf\",\"value\":\"ok\",\"status\":\"ok\"}]}\\n'\n"
+	if platform.IsWindows() {
+		entry = "probe.ps1"
+		script = `Add-Content -Path "runs.txt" -Value "run"
+Start-Sleep -Milliseconds 400
+@{ widgets = @(@{ title = "sf"; value = "ok"; status = "ok" }) } | ConvertTo-Json -Depth 5
+`
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, entry), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mf := Manifest{ID: "slowprobe", Name: "Slow probe", Entry: entry, Timeout: 10, Interval: 30}
+	b, _ := json.Marshal(mf)
+	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(cfg)
+	if err := mgr.Reload(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 3; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, _ = mgr.Collect(ctx)
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	runs, err := os.ReadFile(filepath.Join(pluginDir, "runs.txt"))
+	if err != nil {
+		t.Fatalf("read runs counter: %v", err)
+	}
+	if got := strings.Count(string(runs), "run"); got != 1 {
+		t.Fatalf("overlapping Collect calls started %d plugin processes, want 1", got)
+	}
+	statuses := mgr.Statuses()
+	if len(statuses) != 1 || statuses[0].Last.Error != "" || len(statuses[0].Last.Widgets) != 1 {
+		t.Fatalf("unexpected plugin status after single-flight run: %+v", statuses)
 	}
 }

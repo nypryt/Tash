@@ -50,21 +50,52 @@ func touchReadDeadline(w http.ResponseWriter, idle time.Duration) func() {
 }
 
 // deadlineBody refreshes the request read deadline before each read so slow
-// but progressing uploads are not cut off by a fixed total timeout.
+// but progressing uploads are not cut off by a fixed total timeout. It also
+// aborts a blocked read as soon as the request context is canceled so server
+// shutdown never hangs on a stalled upload.
 type deadlineBody struct {
 	rc   io.ReadCloser
 	w    http.ResponseWriter
 	idle time.Duration
+	ctx  context.Context
+	stop func() bool
 }
 
 func (d *deadlineBody) Read(p []byte) (int, error) {
 	if d.idle > 0 {
-		_ = http.NewResponseController(d.w).SetReadDeadline(time.Now().Add(d.idle))
+		rc := http.NewResponseController(d.w)
+		if d.ctx != nil {
+			select {
+			case <-d.ctx.Done():
+				_ = rc.SetReadDeadline(time.Now())
+				return 0, d.ctx.Err()
+			default:
+			}
+		}
+		_ = rc.SetReadDeadline(time.Now().Add(d.idle))
 	}
 	return d.rc.Read(p)
 }
 
-func (d *deadlineBody) Close() error { return d.rc.Close() }
+func (d *deadlineBody) Close() error {
+	if d.stop != nil {
+		d.stop()
+	}
+	return d.rc.Close()
+}
+
+// withDeadlineBody wraps a request body with idle read deadlines and optional
+// context cancellation. The returned body must be closed.
+func withDeadlineBody(w http.ResponseWriter, r *http.Request, idle time.Duration) *deadlineBody {
+	d := &deadlineBody{rc: r.Body, w: w, idle: idle, ctx: r.Context()}
+	rc := http.NewResponseController(w)
+	if r.Context() != nil {
+		d.stop = context.AfterFunc(r.Context(), func() {
+			_ = rc.SetReadDeadline(time.Now())
+		})
+	}
+	return d
+}
 
 // Controller runs the embedded Tashnet agent inside the TUI or a CLI server.
 type Controller struct {
@@ -72,6 +103,7 @@ type Controller struct {
 	msgMu    sync.Mutex
 	server   *http.Server
 	listener net.Listener
+	serveDone chan struct{}
 	running  bool
 	addr     string
 	started  time.Time
@@ -80,10 +112,13 @@ type Controller struct {
 
 func NewController() *Controller { return &Controller{} }
 
-// Start binds the agent and serves until Stop is called. It returns as soon
-// as the listener is ready. Bind to the Tailscale IP so Tashnet is only
-// reachable through the encrypted tailnet.
+// Start binds the agent and serves until Stop is called or ctx is canceled.
+// It returns as soon as the listener is ready. Bind to the Tailscale IP so
+// Tashnet is only reachable through the encrypted tailnet.
 func (c *Controller) Start(ctx context.Context, cfg config.Config, bindIP string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -111,39 +146,63 @@ func (c *Controller) Start(ctx context.Context, cfg config.Config, bindIP string
 		Handler:           c.routes(cfg),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       90 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
+	done := make(chan struct{})
 	c.server = srv
 	c.listener = ln
+	c.serveDone = done
 	c.addr = ln.Addr().String()
 	c.started = time.Now()
 	c.running = true
 
 	go func() {
-		err := srv.Serve(ln)
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			c.runMu.Lock()
-			if c.server == srv {
-				c.running = false
+		serveErr := srv.Serve(ln)
+		close(done)
+		c.runMu.Lock()
+		if c.server == srv {
+			c.running = false
+			c.server = nil
+			c.listener = nil
+			c.addr = ""
+			c.serveDone = nil
+		}
+		c.runMu.Unlock()
+		_ = serveErr
+	}()
+	// Canceling the context passed to Start performs a graceful shutdown.
+	go func() {
+		select {
+		case <-ctx.Done():
+			sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if err := srv.Shutdown(sctx); err != nil {
+				_ = srv.Close()
 			}
-			c.runMu.Unlock()
+			<-done
+		case <-done:
 		}
 	}()
 	return nil
 }
 
-// Stop gracefully shuts the agent down.
+// Stop gracefully shuts the agent down and waits until the serve loop exits.
 func (c *Controller) Stop(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	c.runMu.Lock()
 	srv := c.server
-	if !c.running || srv == nil {
+	done := c.serveDone
+	if srv == nil || done == nil {
 		c.running = false
+		c.server = nil
+		c.listener = nil
+		c.serveDone = nil
+		c.addr = ""
 		c.runMu.Unlock()
 		return nil
 	}
-	c.running = false
-	c.server = nil
-	c.listener = nil
-	c.addr = ""
 	c.runMu.Unlock()
 
 	sctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -152,6 +211,17 @@ func (c *Controller) Stop(ctx context.Context) error {
 	if err != nil {
 		_ = srv.Close()
 	}
+	<-done
+
+	c.runMu.Lock()
+	if c.server == srv {
+		c.running = false
+		c.server = nil
+		c.listener = nil
+		c.serveDone = nil
+		c.addr = ""
+	}
+	c.runMu.Unlock()
 	return err
 }
 
@@ -289,9 +359,10 @@ func (c *Controller) routes(cfg config.Config) http.Handler {
 		}
 		clearDeadline := touchReadDeadline(w, agentBodyIdleTimeout)
 		defer clearDeadline()
-		r.Body = http.MaxBytesReader(w, &deadlineBody{rc: r.Body, w: w, idle: agentBodyIdleTimeout}, 64<<10)
+		body := withDeadlineBody(w, r, agentBodyIdleTimeout)
+		defer body.Close()
 		var req SendMessageRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, body, 64<<10)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid JSON body")
 			return
 		}
@@ -341,7 +412,9 @@ func (c *Controller) routes(cfg config.Config) http.Handler {
 		}
 		clearDeadline := touchReadDeadline(w, agentBodyIdleTimeout)
 		defer clearDeadline()
-		body := http.MaxBytesReader(w, &deadlineBody{rc: r.Body, w: w, idle: agentBodyIdleTimeout}, maxUploadBytes)
+		rawBody := withDeadlineBody(w, r, agentBodyIdleTimeout)
+		defer rawBody.Close()
+		body := http.MaxBytesReader(w, rawBody, maxUploadBytes)
 		final, path, f, err := createInboxFile(inbox, platform.SafeName(name))
 		if err != nil {
 			// Drain nothing; return a clean error without creating a file.

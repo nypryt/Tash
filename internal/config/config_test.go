@@ -116,8 +116,10 @@ func TestNormalizeAndReservedKeys(t *testing.T) {
 		"ctrl+k":        "ctrl+k",
 		"Ctrl+Z":        "ctrl+z",
 		"ctrl+c":        "",
-		"ctrl+i":        "",
-		"ctrl+m":        "",
+		"ctrl+i":        "tab",
+		"ctrl+m":        "enter",
+		"ctrl+h":        "backspace",
+		"ctrl+t":        "ctrl+t",
 		"ctrl+ab":       "",
 		"x":             "x",
 		"not-a-key":     "",
@@ -126,18 +128,26 @@ func TestNormalizeAndReservedKeys(t *testing.T) {
 		"pgup":          "pgup",
 		"light":         "",
 		"shift+tab+alt": "",
+		"alt+A":         "alt+a",
+		"alt+x":         "alt+x",
+		"alt+ ":         "",
+		"f12":           "f12",
+		"insert":        "insert",
+		"ctrl+home":     "ctrl+home",
 	}
 	for in, want := range cases {
 		if got := NormalizeKey(in); got != want {
 			t.Errorf("NormalizeKey(%q) = %q, want %q", in, got, want)
 		}
 	}
-	for _, k := range []string{"", "ctrl+c", "up", "down", "left", "right", "enter", "esc", "backspace", "delete", "pgup", "pgdown", "home", "end", " ", "0", "5", "9", "j", "k", "h", "l", "g", "G"} {
+	for _, k := range []string{"", "ctrl+c"} {
 		if !ReservedKey(k) {
 			t.Errorf("ReservedKey(%q) = false, want true", k)
 		}
 	}
-	for _, k := range []string{"q", "?", ":", "r", "t", "x", "ctrl+k", "tab", "shift+tab", "nas"} {
+	for _, k := range []string{"q", "?", ":", "r", "t", "x", "ctrl+k", "tab", "shift+tab", "nas",
+		"up", "down", "left", "right", "enter", "esc", "backspace", "delete", "pgup", "pgdown",
+		"home", "end", " ", "0", "5", "9", "j", "k", "h", "l", "g", "G", "f1", "alt+a"} {
 		if ReservedKey(k) {
 			t.Errorf("ReservedKey(%q) = true, want false", k)
 		}
@@ -151,13 +161,14 @@ func TestValidateClockNavKeymapAndNAS(t *testing.T) {
 	c.Nav.Position = "diagonal"
 	c.NAS.QuotaBytes = 1
 	c.Keymap = map[string]string{
-		"quit":      "x",
-		"help":      "x",      // duplicate of quit -> default ?
-		"palette":   "up",     // reserved -> default :
-		"refresh":   "ctrl+c", // hard-wired quit -> default r
-		"theme":     "f",      // valid custom binding
-		"nas_quota": "q",      // valid now (not reserved); quit was moved to x
-		"unknown":   "z",      // ignored
+		"quit":           "x",
+		"help":           "x",      // duplicate of quit -> default ?
+		"palette":        "up",     // valid now (every key except ctrl+c is free)
+		"refresh":        "ctrl+c", // hard-wired quit -> default r
+		"theme":          "f",      // valid because catalog_search moves off f first
+		"catalog_search": "y",      // valid custom binding
+		"nas_quota":      "q",      // valid now; quit was moved to x
+		"unknown":        "z",      // ignored
 	}
 	c.Validate()
 	if c.ClockFormat != DefaultClockFormat {
@@ -178,14 +189,17 @@ func TestValidateClockNavKeymapAndNAS(t *testing.T) {
 	if got := c.Key("help"); got != "?" {
 		t.Errorf("duplicate help = %q, want default ?", got)
 	}
-	if got := c.Key("palette"); got != ":" {
-		t.Errorf("reserved palette = %q, want default :", got)
+	if got := c.Key("palette"); got != "up" {
+		t.Errorf("palette = %q, want up", got)
 	}
 	if got := c.Key("refresh"); got != "r" {
 		t.Errorf("refresh = %q, want default r", got)
 	}
 	if got := c.Key("theme"); got != "f" {
 		t.Errorf("theme = %q, want f", got)
+	}
+	if got := c.Key("catalog_search"); got != "y" {
+		t.Errorf("catalog_search = %q, want y", got)
 	}
 	if got := c.Key("nas_quota"); got != "q" {
 		t.Errorf("nas_quota = %q, want q", got)
@@ -506,5 +520,204 @@ func TestValidateGradientColors(t *testing.T) {
 		if c.GradientFrom != "" || c.GradientTo != "" {
 			t.Errorf("invalid gradient %q survived validation: %q / %q", bad, c.GradientFrom, c.GradientTo)
 		}
+	}
+}
+
+func TestNormalizeKeyExtendedKeys(t *testing.T) {
+	cases := map[string]string{
+		"alt+up":              "alt+up",
+		"alt+enter":           "alt+enter",
+		"alt+esc":             "alt+esc",
+		"alt+tab":             "alt+tab",
+		"alt+space":           "alt+ ",
+		"alt+f5":              "alt+f5",
+		"alt+ctrl+up":         "alt+ctrl+up",
+		"alt+shift+up":        "alt+shift+up",
+		"alt+ctrl+shift+left": "alt+ctrl+shift+left",
+		"alt+ctrl+i":          "alt+tab",
+		"alt+ctrl+m":          "alt+enter",
+		"alt+ctrl+h":          "alt+ctrl+h",
+		"alt+ctrl+c":          "",
+		"alt+ctrl+a":          "alt+ctrl+a",
+		"ctrl+space":          "ctrl+@",
+		"alt+ctrl+space":      "alt+ctrl+@",
+		"pageup":              "pgup",
+		"pagedown":            "pgdown",
+		"pgdn":                "pgdown",
+		"f20":                 "f20",
+		"alt+å":               "alt+å",
+		"å":                   "å",
+		"+":                   "+",
+		"a":                   "a",
+		"A":                   "A",
+		"alt+plus+key":        "",
+	}
+	for in, want := range cases {
+		if got := NormalizeKey(in); got != want {
+			t.Errorf("NormalizeKey(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestValidateMigratesV2ToPiHoleAndBetaDefaults(t *testing.T) {
+	// v2 configs predate the Pi-hole module; enabling it keeps existing
+	// installs from silently losing the new page. Beta starts off.
+	c := Default()
+	c.Version = 2
+	c.Modules.PiHole = false
+	c.BetaRelease = false
+	c.Validate()
+	if !c.Modules.PiHole {
+		t.Error("v2 migration should enable Pi-hole module")
+	}
+	if c.BetaRelease {
+		t.Error("beta release should default off")
+	}
+	if c.PiHole.TimeoutSeconds != 4 {
+		t.Errorf("Pi-hole timeout default = %d, want 4", c.PiHole.TimeoutSeconds)
+	}
+	// A current-version config preserves an explicit Pi-hole off.
+	c.Version = SchemaVersion
+	c.Modules.PiHole = false
+	c.Validate()
+	if c.Modules.PiHole {
+		t.Error("current config should preserve Pi-hole disabled")
+	}
+}
+
+func TestValidatePiHoleAndRedaction(t *testing.T) {
+	c := Default()
+	c.PiHole.URL = "  HTTP://Pi.Hole:8089/admin/?x=1#frag  "
+	c.PiHole.APIToken = "  tok-secret  "
+	c.PiHole.Password = "  pw-secret  "
+	c.PiHole.TimeoutSeconds = 0
+	c.Validate()
+	if c.PiHole.URL != "http://pi.hole:8089/admin" {
+		t.Errorf("Pi-hole URL normalization = %q", c.PiHole.URL)
+	}
+	if c.PiHole.APIToken != "tok-secret" || c.PiHole.Password != "pw-secret" {
+		t.Errorf("Pi-hole secrets not trimmed: %q / %q", c.PiHole.APIToken, c.PiHole.Password)
+	}
+	if c.PiHole.TimeoutSeconds != 4 {
+		t.Errorf("Pi-hole timeout = %d, want 4", c.PiHole.TimeoutSeconds)
+	}
+	if strings.HasSuffix(c.PiHole.URL, "/") {
+		t.Errorf("Pi-hole URL kept trailing slash: %q", c.PiHole.URL)
+	}
+	for _, raw := range []string{"pi.hole", "ftp://pi.hole", "http://", "javascript:alert(1)", "://bad"} {
+		c.PiHole.URL = raw
+		c.Validate()
+		if c.PiHole.URL != "" {
+			t.Errorf("invalid Pi-hole URL %q survived as %q", raw, c.PiHole.URL)
+		}
+	}
+	c.PiHole.URL = "https://example.test/"
+	c.PiHole.TimeoutSeconds = 99
+	c.Validate()
+	if c.PiHole.URL != "https://example.test" || c.PiHole.TimeoutSeconds != 30 {
+		t.Errorf("Pi-hole clamp = %q / %d", c.PiHole.URL, c.PiHole.TimeoutSeconds)
+	}
+	c.PiHole.TimeoutSeconds = 1
+	c.Validate()
+	c.PiHole.TimeoutSeconds = 0
+	c.Validate()
+	if c.PiHole.TimeoutSeconds != 4 {
+		t.Errorf("zero timeout reset = %d, want 4", c.PiHole.TimeoutSeconds)
+	}
+
+	red := Redacted(c)
+	if red.PiHole.Password == "pw-secret" || !strings.Contains(red.PiHole.Password, "•") {
+		t.Errorf("password not redacted: %q", red.PiHole.Password)
+	}
+	if red.PiHole.APIToken == "tok-secret" || !strings.Contains(red.PiHole.APIToken, "•") {
+		t.Errorf("token not redacted: %q", red.PiHole.APIToken)
+	}
+	if c.PiHole.Password != "pw-secret" || c.PiHole.APIToken != "tok-secret" {
+		t.Error("Redacted mutated the original config")
+	}
+	if red.PiHole.URL != c.PiHole.URL {
+		t.Errorf("URL should stay readable: %q", red.PiHole.URL)
+	}
+	if red.Tashnet.Key != "" && !strings.Contains(red.Tashnet.Key, "•") {
+		t.Errorf("Tashnet key not redacted: %q", red.Tashnet.Key)
+	}
+}
+
+func TestLoadRecoversFromCorruptConfigBackups(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Older valid backup, newer corrupt backup: recovery must skip the broken
+	// one and load the latest parseable backup.
+	older := Default()
+	older.Theme = "nord"
+	older.Tashnet.Name = "recovered-old"
+	olderB, _ := json.Marshal(older)
+	if err := os.WriteFile(filepath.Join(dir, "config.backup-20260101-000000.json"), olderB, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.backup-20260201-000000.json"), []byte("{also broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load with valid backup failed: %v", err)
+	}
+	if got.Theme != "nord" || got.Tashnet.Name != "recovered-old" {
+		t.Errorf("recovered config = theme %q name %q", got.Theme, got.Tashnet.Name)
+	}
+
+	newer := Default()
+	newer.Theme = "dracula"
+	newer.Tashnet.Name = "recovered-new"
+	newerB, _ := json.Marshal(newer)
+	if err := os.WriteFile(filepath.Join(dir, "config.backup-20260301-000000.json"), newerB, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err = Load(path)
+	if err != nil {
+		t.Fatalf("Load with newer backup failed: %v", err)
+	}
+	if got.Theme != "dracula" || got.Tashnet.Name != "recovered-new" {
+		t.Errorf("latest backup not chosen: theme %q name %q", got.Theme, got.Tashnet.Name)
+	}
+
+	// Without any parseable backup the parse error surfaces.
+	empty := t.TempDir()
+	badPath := filepath.Join(empty, "config.json")
+	if err := os.WriteFile(badPath, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Load(badPath); err == nil {
+		t.Error("Load should fail when no backup is usable")
+	}
+}
+
+func TestValidateKeymapCanonicalAliases(t *testing.T) {
+	c := Default()
+	c.Keymap = map[string]string{
+		"quit": "ctrl+i", // canonicalizes to tab, owned by nav_next
+		"help": "ctrl+h", // canonicalizes to backspace, free
+	}
+	c.Validate()
+	if got := c.Key("quit"); got != "q" {
+		t.Errorf("quit took conflicting tab alias: %q", got)
+	}
+	if got := c.Key("help"); got != "backspace" {
+		t.Errorf("help = %q, want backspace", got)
+	}
+	c.Keymap = map[string]string{
+		"quit":  "alt+up",
+		"search": "/",
+		"theme": "ctrl+c",
+	}
+	c.Validate()
+	if got := c.Key("quit"); got != "alt+up" {
+		t.Errorf("quit alt+up = %q", got)
+	}
+	if got := c.Key("theme"); got != "t" {
+		t.Errorf("ctrl+c should be rejected, theme = %q", got)
 	}
 }

@@ -167,6 +167,10 @@ func TestRebindingKeys(t *testing.T) {
 		t.Fatalf("nas_quota = %q, want x", got)
 	}
 	// Reserved keys and duplicates are rejected.
+	a.commitPrompt("set_key:nas_quota", "ctrl+c")
+	if got := a.cfg.Key("nas_quota"); got != "x" {
+		t.Errorf("reserved ctrl+c was accepted: %q", got)
+	}
 	a.commitPrompt("set_key:nas_quota", "tab")
 	if got := a.cfg.Key("nas_quota"); got != "x" {
 		t.Errorf("reserved key was accepted: %q", got)

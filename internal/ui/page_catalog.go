@@ -99,7 +99,7 @@ func (a *App) updateCatalog(msg tea.KeyMsg) tea.Cmd {
 	case "pgdown":
 		a.catCursor = minInt(maxInt(0, n-1), a.catCursor+maxInt(4, a.contentHeight()/2))
 		return nil
-	case "/":
+	case a.cfg.Key("catalog_search"), "/":
 		a.openPrompt("Search Catalog", "Type part of an app name, tagline, tag or description. Leave empty to show every app.", a.catQuery, "catalog_search")
 		return nil
 	case "right", "l", "c", "]":
@@ -188,8 +188,10 @@ func (a *App) startInstall(app catalog.App) tea.Cmd {
 			return a.setToast("Docker Compose v2 is required — install the Compose plugin first")
 		}
 		installer := catalog.NewInstaller(a.cfg)
-		if conflicts := installer.CheckPorts(app); len(conflicts) > 0 {
-			return a.setToast("Port already in use: " + conflicts[0] + " — stop what uses it first")
+		for _, conflict := range installer.CheckPortsDetailed(app) {
+			if conflict.Detected {
+				return a.setToast(conflict.String() + " — stop what uses it first")
+			}
 		}
 		ctx := a.ctx
 		id := app.ID

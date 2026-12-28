@@ -347,9 +347,16 @@ func (a *App) gpuBlockLines(gpu sysinfo.GPUInfo, w int) []string {
 	if gpu.MemTotal > 0 {
 		vramStr = fmt.Sprintf("%s / %s", humanBytes(gpu.MemUsed), humanBytes(gpu.MemTotal))
 	}
-	// "GPU  <name>  <pct>  <vram>"; keep percent/VRAM visible and truncate only
-	// the name when the card is narrow.
+	tempStr := ""
+	if gpu.TempC > 0 {
+		tempStr = fmt.Sprintf("%.0f%s", gpu.TempC, a.sym("°C", "C"))
+	}
+	// "GPU  <name>  <pct>  <temp>  <vram>"; keep percent/temp/VRAM visible and
+	// truncate only the name when the card is narrow.
 	fixedW := len("GPU") + 2 + ansi.StringWidth(pctStr)
+	if tempStr != "" {
+		fixedW += 2 + ansi.StringWidth(tempStr)
+	}
 	if vramStr != "" {
 		fixedW += 2 + ansi.StringWidth(vramStr)
 	}
@@ -369,6 +376,10 @@ func (a *App) gpuBlockLines(gpu sysinfo.GPUInfo, w int) []string {
 	}
 	sb.WriteString("  ")
 	sb.WriteString(boldFG(p.Text).Render(pctStr))
+	if tempStr != "" {
+		sb.WriteString("  ")
+		sb.WriteString(fg(p.Muted).Render(tempStr))
+	}
 	if vramStr != "" {
 		sb.WriteString("  ")
 		sb.WriteString(fg(p.Muted).Render(vramStr))
@@ -575,10 +586,26 @@ func (a *App) systemCardBody(w int) []string {
 	if a.cfg.Display.ShowSparklines && w >= 42 {
 		sparkW = 14
 	}
-	// CPU
+	// CPU — show the processor model/spec alongside the utilization.
 	cpuPct := sanitizePercent(sys.CPUPercent)
 	cpuPctText := fmt.Sprintf("%.1f%%", cpuPct)
+	cpuModel := strings.TrimSpace(sys.CPUModel)
+	if cpuModel == "" {
+		cpuModel = "Processor"
+		if sys.CPUCores > 0 {
+			cpuModel = fmt.Sprintf("%d cores", sys.CPUCores)
+		}
+	}
 	cpuLeft := boldFG(p.Primary).Render("CPU") + "  " + boldFG(p.Text).Render(cpuPctText)
+	// Fit the model between the label/percent and the optional sparkline.
+	modelRoom := w - ansi.StringWidth(cpuLeft) - 2 - sparkW
+	if sparkW > 0 {
+		modelRoom -= 1
+	}
+	if modelRoom >= 6 {
+		model := a.trunc(a.txt(cpuModel), modelRoom)
+		cpuLeft = boldFG(p.Primary).Render("CPU") + "  " + fg(p.Text).Render(model) + "  " + boldFG(p.Text).Render(cpuPctText)
+	}
 	cpuSpark := ""
 	if sparkW > 0 {
 		cpuSpark = a.sparkline(a.hist.CPU, sparkW, p.Primary)

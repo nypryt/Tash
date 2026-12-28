@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,7 +20,7 @@ import (
 )
 
 // SchemaVersion is bumped when existing config files need a migration.
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 var Themes = []string{"aurora", "nord", "gruvbox", "dracula", "solarized", "mono"}
 
@@ -120,36 +121,46 @@ var KeyActions = []KeyAction{
 	{"quit", "Quit", "Quit Tash from anywhere. Ctrl+C always quits as a safety net."},
 	{"help", "Help", "Open the help overlay listing pages and shortcuts."},
 	{"palette", "Command palette", "Open the : command palette."},
+	{"search", "Global search", "Open global search across every page, setting, app, plugin and container."},
+	{"catalog_search", "Catalog search", "On the Catalog page: filter the app list."},
 	{"refresh", "Refresh now", "Refresh every collector immediately."},
-	{"theme", "Cycle theme", "Cycle through the built-in color themes."},
+	{"theme", "Cycle theme", "Cycle through the built-in and custom color themes."},
 	{"nav_next", "Next page", "Cycle to the next visible page."},
 	{"nav_prev", "Previous page", "Cycle to the previous visible page."},
 	{"nas_quota", "NAS quota", "On the NAS page: change the shared space allocation."},
 	{"nas_upload", "NAS upload", "On the NAS page: upload a local file to the current folder."},
 	{"nas_newdir", "NAS new folder", "On the NAS page: create a folder in the current folder."},
 	{"nas_delete", "NAS delete", "On the NAS page: delete the selected file or folder."},
-	{"nas_open", "NAS open local", "On the NAS page: open the selected local file in its default app."},
+	{"nas_open", "NAS open local", "On the NAS page: open or preview the selected local file."},
 	{"nas_device", "NAS switch device", "On the NAS page: cycle between the local NAS and peers."},
 	{"nas_toggle", "NAS enable/disable", "On the NAS page: enable or disable sharing this device's NAS."},
+	{"pihole_refresh", "Pi-hole refresh", "On the Pi-hole page: query Pi-hole immediately."},
+	{"pihole_toggle", "Pi-hole blocking", "On the Pi-hole page: enable or disable DNS blocking."},
+	{"pihole_open", "Pi-hole admin", "On the Pi-hole page: open the Pi-hole web interface."},
 }
 
 // DefaultKeymap returns the default key for every rebindable action.
 func DefaultKeymap() map[string]string {
 	return map[string]string{
-		"quit":       "q",
-		"help":       "?",
-		"palette":    ":",
-		"refresh":    "r",
-		"theme":      "t",
-		"nav_next":   "tab",
-		"nav_prev":   "shift+tab",
-		"nas_quota":  "a",
-		"nas_upload": "u",
-		"nas_newdir": "n",
-		"nas_delete": "d",
-		"nas_open":   "o",
-		"nas_device": "p",
-		"nas_toggle": "e",
+		"quit":           "q",
+		"help":           "?",
+		"palette":        ":",
+		"search":         "/",
+		"catalog_search": "f",
+		"refresh":        "r",
+		"theme":          "t",
+		"nav_next":       "tab",
+		"nav_prev":       "shift+tab",
+		"nas_quota":      "a",
+		"nas_upload":     "u",
+		"nas_newdir":     "n",
+		"nas_delete":     "d",
+		"nas_open":       "o",
+		"nas_device":     "p",
+		"nas_toggle":     "e",
+		"pihole_refresh": "R",
+		"pihole_toggle":  "b",
+		"pihole_open":    "w",
 	}
 }
 
@@ -182,6 +193,7 @@ type Config struct {
 	ShowFooterHints bool                      `json:"show_footer_hints"`
 	RefreshSeconds  int                       `json:"refresh_seconds"`
 	AutoHideUnused  bool                      `json:"auto_hide_unused"`
+	BetaRelease     bool                      `json:"beta_release,omitempty"`
 	Display         Display                   `json:"display"`
 	Privacy         Privacy                   `json:"privacy"`
 	Modules         Modules                   `json:"modules"`
@@ -192,6 +204,7 @@ type Config struct {
 	Network         Network                   `json:"network"`
 	Tashnet         Tashnet                   `json:"tashnet"`
 	NAS             NAS                       `json:"nas"`
+	PiHole          PiHole                    `json:"pihole"`
 	Plugins         Plugins                   `json:"plugins"`
 	Locations       map[string]geo.Location   `json:"locations,omitempty"`
 	DisabledPlugins []string                  `json:"disabled_plugins,omitempty"`
@@ -206,6 +219,18 @@ type Modules struct {
 	Plugins   bool `json:"plugins"`
 	Map       bool `json:"map"`
 	NAS       bool `json:"nas"`
+	PiHole    bool `json:"pihole"`
+}
+
+// PiHole configures the Pi-hole dashboard page. URL is the Pi-hole web root
+// (for example http://pi.hole or http://192.168.1.10:8089). Password is the
+// Pi-hole v6 admin/app password; APIToken is the legacy v5 API token (also
+// accepted as a v6 password fallback when Password is empty).
+type PiHole struct {
+	URL            string `json:"url,omitempty"`
+	APIToken       string `json:"api_token,omitempty"`
+	Password       string `json:"password,omitempty"`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
 }
 
 // Nav configures the navigation bar.
@@ -300,7 +325,7 @@ func Default() Config {
 		Privacy: DefaultPrivacy(),
 		Modules: Modules{
 			Docker: true, Tailscale: true, Tashnet: true,
-			Catalog: true, Plugins: true, Map: true, NAS: true,
+			Catalog: true, Plugins: true, Map: true, NAS: true, PiHole: true,
 		},
 		Nav:    Nav{Position: "left"},
 		Keymap: DefaultKeymap(),
@@ -322,6 +347,7 @@ func Default() Config {
 			Name:         host,
 		},
 		NAS:     NAS{Enabled: true, QuotaBytes: DefaultNASQuotaBytes},
+		PiHole:  PiHole{TimeoutSeconds: 4},
 		Plugins: Plugins{TimeoutSeconds: 15, AutoRun: true},
 	}
 }
@@ -370,10 +396,38 @@ func Load(path string) (Config, string, error) {
 	// Tolerate a UTF-8 BOM added by Notepad and similar Windows editors.
 	b = bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF})
 	if err := json.Unmarshal(b, &cfg); err != nil {
+		if recovered, ok := recoverBackup(path); ok {
+			return recovered, path, nil
+		}
 		return Default(), path, fmt.Errorf("parse %s: %w", path, err)
 	}
 	cfg.Validate()
 	return cfg, path, nil
+}
+
+// recoverBackup scans the folder next to path for config.backup-*.json files
+// and returns the most recent valid backup. It is used when the primary config
+// cannot be parsed, so a hand-editing mistake does not wipe every setting.
+func recoverBackup(path string) (Config, bool) {
+	matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), "config.backup-*.json"))
+	if err != nil || len(matches) == 0 {
+		return Config{}, false
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(matches)))
+	for _, candidate := range matches {
+		b, err := os.ReadFile(candidate)
+		if err != nil {
+			continue
+		}
+		b = bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF})
+		cfg := Default()
+		if err := json.Unmarshal(b, &cfg); err != nil {
+			continue
+		}
+		cfg.Validate()
+		return cfg, true
+	}
+	return Config{}, false
 }
 
 func (c *Config) Validate() {
@@ -381,10 +435,12 @@ func (c *Config) Validate() {
 		c.Version = 1
 	}
 	// v1 predates the standalone NAS module toggle; keep the NAS page visible
-	// for existing installs when upgrading.
+	// for existing installs when upgrading. v3 adds the Pi-hole page.
 	if c.Version < 2 {
 		c.Modules.NAS = true
-		c.Version = SchemaVersion
+	}
+	if c.Version < 3 {
+		c.Modules.PiHole = true
 	}
 	if c.Version < SchemaVersion {
 		c.Version = SchemaVersion
@@ -445,28 +501,43 @@ func (c *Config) Validate() {
 		c.Nav.Position = "left"
 	}
 	keys := DefaultKeymap()
-	defaults := DefaultKeymap()
-	used := make(map[string]string, len(keys))
+	owner := make(map[string]string, len(keys))
 	for _, ka := range KeyActions {
-		v := defaults[ka.ID]
-		if raw, ok := c.Keymap[ka.ID]; ok {
-			if nv := NormalizeKey(raw); nv != "" && !ReservedKey(nv) {
-				v = nv
-			}
+		owner[keys[ka.ID]] = ka.ID
+	}
+	// Apply valid hand-edited overrides in action order. A binding is only
+	// taken when its key is free; anything invalid or conflicting is dropped
+	// and the action keeps its default. Rebinding an action also frees its
+	// previous key so later actions in the same edit can claim it.
+	for _, ka := range KeyActions {
+		raw, ok := c.Keymap[ka.ID]
+		if !ok {
+			continue
 		}
-		// Drop hand-edited duplicates: if the key is already taken by an
-		// earlier action, fall back to this action's default when that is
-		// still free.
-		if other, taken := used[v]; taken && other != ka.ID {
-			if def := defaults[ka.ID]; used[def] == "" {
-				v = def
-			}
+		nv := NormalizeKey(raw)
+		if nv == "" || ReservedKey(nv) {
+			continue
 		}
-		used[v] = ka.ID
-		keys[ka.ID] = v
+		cur := keys[ka.ID]
+		if nv == cur {
+			continue
+		}
+		if other, taken := owner[nv]; taken && other != ka.ID {
+			continue
+		}
+		delete(owner, cur)
+		keys[ka.ID] = nv
+		owner[nv] = ka.ID
 	}
 	c.Keymap = keys
 	c.Tashnet.Port = clamp(c.Tashnet.Port, 1024, 65535)
+	c.PiHole.URL = normalizePiHoleURL(c.PiHole.URL)
+	c.PiHole.APIToken = strings.TrimSpace(c.PiHole.APIToken)
+	c.PiHole.Password = strings.TrimSpace(c.PiHole.Password)
+	if c.PiHole.TimeoutSeconds <= 0 {
+		c.PiHole.TimeoutSeconds = 4
+	}
+	c.PiHole.TimeoutSeconds = clamp(c.PiHole.TimeoutSeconds, 1, 30)
 	c.Plugins.TimeoutSeconds = clamp(c.Plugins.TimeoutSeconds, 2, 120)
 	if c.Tashnet.AgentID == "" {
 		c.Tashnet.AgentID = randomID(8)
@@ -624,10 +695,36 @@ func Backup(path string) (string, error) {
 	return dst, nil
 }
 
+// normalizePiHoleURL accepts an http(s) URL with a host and strips trailing
+// slashes. Invalid or empty values are cleared so the page reports that it is
+// not configured instead of sending requests to an unexpected target.
+func normalizePiHoleURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Host = strings.ToLower(u.Host)
+	u.Path = strings.TrimRight(u.Path, "/")
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
+}
+
 // Redacted returns a copy safe for display in logs and the About screen.
 func Redacted(c Config) Config {
 	if c.Tashnet.Key != "" {
 		c.Tashnet.Key = "••••••••••••"
+	}
+	if c.PiHole.Password != "" {
+		c.PiHole.Password = "••••••••••••"
+	}
+	if c.PiHole.APIToken != "" {
+		c.PiHole.APIToken = "••••••••••••"
 	}
 	return c
 }
@@ -738,8 +835,10 @@ func randomID(n int) string {
 }
 
 // NormalizeKey maps user-entered key names (e.g. "space", "escape") to the
-// strings Bubble Tea reports in KeyMsg.String(). It returns "" for an empty
-// or reserved binding.
+// strings Bubble Tea reports in KeyMsg.String(). Almost every key can be
+// bound, including function keys, navigation keys, Ctrl/Alt combinations and
+// arbitrary single runes; only empty input and Ctrl+C (the hard safety quit)
+// return "".
 func NormalizeKey(k string) string {
 	if k == " " {
 		return " "
@@ -748,7 +847,9 @@ func NormalizeKey(k string) string {
 	if s == "" {
 		return ""
 	}
-	switch strings.ToLower(s) {
+	low := strings.ToLower(s)
+	// Friendly aliases for named keys.
+	switch low {
 	case "space":
 		return " "
 	case "escape":
@@ -757,48 +858,101 @@ func NormalizeKey(k string) string {
 		return "enter"
 	case "del":
 		return "delete"
-	case "esc", "enter", "tab", "shift+tab", "backspace", "delete", "up", "down", "left", "right", "home", "end", "pgup", "pgdown":
-		return strings.ToLower(s)
+	case "pageup":
+		return "pgup"
+	case "pagedown", "pgdn":
+		return "pgdown"
+	}
+	// Split an optional leading Alt modifier. Bubble Tea always prefixes
+	// "alt+" in front of the rest of the key name.
+	alt := false
+	if strings.HasPrefix(low, "alt+") {
+		alt = true
+		s = s[4:]
+		low = strings.ToLower(s)
+		if low == "" {
+			return ""
+		}
+		if low == "space" {
+			return "alt+ "
+		}
+	}
+	altPrefix := ""
+	if alt {
+		altPrefix = "alt+"
+	}
+	// A single rune (letter, digit, punctuation, non-ASCII character) is a
+	// valid key on its own. A lone "+" is handled here before modifier parsing.
+	if r := []rune(s); len(r) == 1 && r[0] != ' ' {
+		if alt {
+			c := r[0]
+			if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
+				// Terminals report alt+letter in lowercase; normalize so the
+				// binding matches regardless of how the user typed it.
+				return "alt+" + strings.ToLower(s)
+			}
+			return "alt+" + s
+		}
+		return s
+	}
+	// Named keys with no modifiers.
+	switch low {
+	case "esc", "enter", "tab", "backspace", "delete", "insert",
+		"up", "down", "left", "right", "home", "end", "pgup", "pgdown",
+		"f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+		"f13", "f14", "f15", "f16", "f17", "f18", "f19", "f20":
+		return altPrefix + low
+	}
+	// Modified navigation keys and control-symbol keys reported by Bubble Tea.
+	switch low {
+	case "shift+tab", "ctrl+home", "ctrl+end", "ctrl+shift+home", "ctrl+shift+end",
+		"shift+home", "shift+end", "ctrl+pgup", "ctrl+pgdown",
+		"ctrl+up", "ctrl+down", "ctrl+left", "ctrl+right",
+		"shift+up", "shift+down", "shift+left", "shift+right",
+		"ctrl+shift+up", "ctrl+shift+down", "ctrl+shift+left", "ctrl+shift+right":
+		return altPrefix + low
+	case "ctrl+@", "ctrl+\\", "ctrl+]", "ctrl+^", "ctrl+_":
+		return altPrefix + low
+	case "ctrl+space":
+		return altPrefix + "ctrl+@"
 	case "ctrl+c":
 		return ""
 	}
-	if strings.HasPrefix(strings.ToLower(s), "ctrl+") {
+	if strings.HasPrefix(low, "ctrl+") {
 		rest := s[len("ctrl+"):]
 		r := []rune(rest)
-		if len(r) != 1 {
-			return ""
+		if len(r) == 1 {
+			c := strings.ToLower(string(r[0]))
+			// Bubble Tea names shared control codes after their navigation
+			// key (KeyCtrlI is actually Tab, etc.). Keep the aliases for
+			// plain Ctrl combinations so both terminal encodings match.
+			switch c {
+			case "h":
+				if alt {
+					// Alt+Ctrl+H is distinct from Alt+Backspace in Bubble Tea.
+					return "alt+ctrl+h"
+				}
+				return "backspace"
+			case "i":
+				return altPrefix + "tab"
+			case "m":
+				return altPrefix + "enter"
+			case "c":
+				return ""
+			}
+			if c >= "a" && c <= "z" {
+				return altPrefix + "ctrl+" + c
+			}
 		}
-		c := strings.ToLower(string(r[0]))
-		if c < "a" || c > "z" {
-			return ""
-		}
-		// Ctrl+I/M/H/J share byte codes with Tab, Enter and Backspace.
-		if c == "i" || c == "m" || c == "h" || c == "j" || c == "c" {
-			return ""
-		}
-		return "ctrl+" + c
-	}
-	if len([]rune(s)) == 1 {
-		return s
 	}
 	return ""
 }
 
-// ReservedKey reports whether a key is used by fixed interface navigation or
-// editing and therefore cannot be assigned to a rebindable action. Ctrl+C is
-// always reserved as the hard quit key.
+// ReservedKey reports whether a key cannot be assigned to a rebindable
+// action. Every key is available except the hard-wired Ctrl+C quit safety
+// net; blank input is rejected as well.
 func ReservedKey(k string) bool {
-	if k == "" || k == "ctrl+c" {
-		return true
-	}
-	switch k {
-	case "up", "down", "left", "right", "enter", "esc", "backspace", "delete",
-		"pgup", "pgdown", "home", "end", " ",
-		"0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
-		"j", "k", "h", "l", "g", "G":
-		return true
-	}
-	return false
+	return k == "" || k == "ctrl+c"
 }
 
 // KeyLabel returns a human-friendly label for a bound key value.

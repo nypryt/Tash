@@ -216,7 +216,7 @@ func (a *App) renderNavStrip(width int) string {
 		for _, n := range items {
 			label := fmt.Sprintf("%s %s", n.Icon, n.Label)
 			if compact && n.Page != a.active {
-				label = fmt.Sprintf("%s%d", n.Icon, n.Num)
+				label = fmt.Sprintf("%s%s", n.Icon, navKeyLabel(n.Num))
 			}
 			// The number is always reachable via the keyboard; show it for the
 			// active item on narrower screens so the strip stays glanceable.
@@ -244,7 +244,7 @@ func (a *App) renderSidebar(width, height int) []string {
 	var body []string
 	for _, n := range a.navItems() {
 		selected := n.Page == a.active
-		num := fmt.Sprintf("%d", n.Num)
+		num := navKeyLabel(n.Num)
 		labelW := inner - 3 - 2 - ansi.StringWidth(num) - 1 // leading space + icon + space + trailing
 		text := fmt.Sprintf(" %s %s %s", n.Icon, padRight(a.trunc(n.Label, labelW), labelW), num)
 		body = append(body, a.selectedRow(text, inner, selected, true))
@@ -356,6 +356,8 @@ func (a *App) footerHintPairs() []string {
 		return []string{"arrows/hjkl", "hue / saturation", "+/-", "brightness", "s / 1-6", "slot", "tab", "RGB", "enter", "save", "esc", "cancel"}
 	case overlayGradientEditor:
 		return []string{"arrows/hjkl", "hue / saturation", "+/-", "brightness", "s / 1-2", "stop", "tab", "RGB", "r", "reset", "enter", "apply", "esc", "cancel"}
+	case overlaySearch:
+		return []string{"↑↓", "select", "enter", "open", "type", "filter", "esc", "close"}
 	}
 	return a.pageHintPairs()
 }
@@ -377,6 +379,11 @@ func (a *App) pageHintPairs() []string {
 		return []string{
 			"↑↓", "select", "[ ]", "tabs", "s", "start/stop", "R", "restart",
 			"l", "logs", "d", "remove", "c", "catalog",
+		}
+	case PagePiHole:
+		return []string{
+			key("pihole_refresh"), "refresh", key("pihole_toggle"), "blocking",
+			key("pihole_open"), "admin", "/", "search", "?", "help",
 		}
 	case PageCatalog:
 		return []string{
@@ -508,6 +515,8 @@ func (a *App) renderMain(width, height int) []string {
 		lines = a.viewNetwork(width, height)
 	case PageDocker:
 		lines = a.viewDocker(width, height)
+	case PagePiHole:
+		lines = a.viewPiHole(width, height)
 	case PageCatalog:
 		lines = a.viewCatalog(width, height)
 	case PageMap:
@@ -568,6 +577,8 @@ func PageByName(name string) Page {
 		return PageNetwork
 	case "docker", "containers":
 		return PageDocker
+	case "pihole", "pi-hole", "dns":
+		return PagePiHole
 	case "catalog", "apps", "store":
 		return PageCatalog
 	case "map", "world":
@@ -593,5 +604,5 @@ func RenderDemo(cfg config.Config, page string, width, height int) string {
 
 // PageList returns the canonical page order for CLI help/tests.
 func PageList() []string {
-	return []string{"deck", "network", "docker", "catalog", "map", "nas", "plugins", "settings", "about"}
+	return []string{"deck", "network", "docker", "pihole", "catalog", "map", "nas", "plugins", "settings", "about"}
 }

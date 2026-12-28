@@ -10,6 +10,7 @@ import (
 
 	"tash.dev/tash/internal/docker"
 	"tash.dev/tash/internal/geo"
+	"tash.dev/tash/internal/pihole"
 	"tash.dev/tash/internal/platform"
 	"tash.dev/tash/internal/plugins"
 	"tash.dev/tash/internal/snapshot"
@@ -86,6 +87,7 @@ func Snapshot(t time.Time) snapshot.Snapshot {
 			Name:      "NVIDIA GeForce RTX 4080 SUPER",
 			Vendor:    "NVIDIA",
 			Percent:   clamp(34+17*math.Sin(sec/5.5)+3*math.Sin(sec/1.7), 0, 100),
+			TempC:     clamp(62+5*math.Sin(sec/13), 0, 110),
 			MemUsed:   uint64((5.1 + 0.5*math.Sin(sec/9.0)) * gb),
 			MemTotal:  uint64(16 * gb),
 		},
@@ -139,6 +141,26 @@ func Snapshot(t time.Time) snapshot.Snapshot {
 
 	ts := demoTailscale(now)
 	net := demoNetwork(now)
+	queries := int64(128450 + int64(40*math.Sin(sec/11)))
+	blocked := int64(float64(queries) * 0.192)
+	ph := pihole.Status{
+		Configured:     true,
+		URL:            "http://pi.hole",
+		Reachable:      true,
+		Version:        "v6.0.5",
+		APIVersion:     6,
+		QueryTotal:     queries,
+		Blocked:        blocked,
+		BlockedPercent: 19.2,
+		DomainsBlocked: 142318,
+		UniqueClients:  17,
+		Forwarded:      82310,
+		Cached:         46140,
+		Blocking:       math.Sin(sec/47) > -0.92,
+		BlockingKnown:  true,
+		LatencyMS:      12,
+		Updated:        now,
+	}
 
 	return snapshot.Snapshot{
 		At:             now,
@@ -147,6 +169,7 @@ func Snapshot(t time.Time) snapshot.Snapshot {
 		Docker:         dockerStatus,
 		Tailscale:      ts,
 		Tashnet:        net,
+		PiHole:         ph,
 		Plugins:        demoWidgets(),
 		PluginStatuses: demoPluginStatuses(now),
 	}

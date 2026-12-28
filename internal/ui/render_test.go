@@ -37,8 +37,8 @@ func checkFrame(t *testing.T, label, out string, width, height int) []string {
 func TestRenderEveryPageAcrossSizes(t *testing.T) {
 	cfg := demoCfg()
 	pages := PageList()
-	if len(pages) != 9 {
-		t.Fatalf("expected 9 pages, got %v", pages)
+	if len(pages) != 10 {
+		t.Fatalf("expected 10 pages, got %v", pages)
 	}
 	sizes := [][2]int{
 		{20, 8}, {34, 10}, {50, 12}, {63, 15}, {64, 16}, {70, 20}, {80, 24},

@@ -26,6 +26,7 @@ func stubGPU(t *testing.T) {
 	origDRM := gpuLinuxDRM
 	origGlob := gpuGlob
 	origReadFile := gpuReadFile
+	origWinProbe := gpuWindowsProbe
 	t.Cleanup(func() {
 		gpuGOOS = origGOOS
 		gpuNvidiaPath = origNvidiaPath
@@ -33,6 +34,7 @@ func stubGPU(t *testing.T) {
 		gpuLinuxDRM = origDRM
 		gpuGlob = origGlob
 		gpuReadFile = origReadFile
+		gpuWindowsProbe = origWinProbe
 	})
 }
 
@@ -82,7 +84,7 @@ func TestProbeNvidiaGPUSuccess(t *testing.T) {
 		gotName = name
 		gotArgs = append([]string(nil), args...)
 		return execx.Result{
-			Stdout: "NVIDIA GeForce RTX 4090, 37.5, 2048, 24564\n",
+			Stdout: "NVIDIA GeForce RTX 4090, 37.5, 2048, 24564, 62\n",
 		}
 	}
 
@@ -96,6 +98,7 @@ func TestProbeNvidiaGPUSuccess(t *testing.T) {
 		Name:      "NVIDIA GeForce RTX 4090",
 		Vendor:    "NVIDIA",
 		Percent:   37.5,
+		TempC:     62,
 		MemUsed:   uint64(2048) * 1024 * 1024,
 		MemTotal:  uint64(24564) * 1024 * 1024,
 	}
@@ -114,7 +117,7 @@ func TestProbeNvidiaGPUSuccess(t *testing.T) {
 		t.Errorf("exec name = %q, want %q", gotName, "nvidia-smi")
 	}
 	wantArgs := []string{
-		"--query-gpu=name,utilization.gpu,memory.used,memory.total",
+		"--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
 		"--format=csv,noheader,nounits",
 	}
 	if !reflect.DeepEqual(gotArgs, wantArgs) {

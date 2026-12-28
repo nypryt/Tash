@@ -312,6 +312,55 @@ func TestCollectReportsAgentAndKeyState(t *testing.T) {
 	}
 }
 
+func TestControllerCancellationAbortsStalledUpload(t *testing.T) {
+	cfg := testConfig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	ctrl := NewController()
+	if err := ctrl.Start(ctx, cfg, "127.0.0.1"); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() {
+		sctx, scancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer scancel()
+		_ = ctrl.Stop(sctx)
+	}()
+
+	// Open an upload that sends headers and one byte, then stalls before the
+	// declared Content-Length is satisfied.
+	conn, err := net.Dial("tcp", ctrl.Addr())
+	if err != nil {
+		t.Fatalf("dial agent: %v", err)
+	}
+	defer conn.Close()
+	header := "PUT /v1/files/stalled.bin HTTP/1.1\r\n" +
+		"Host: " + ctrl.Addr() + "\r\n" +
+		"Authorization: Bearer " + AuthToken(cfg.Tashnet.Key) + "\r\n" +
+		"Content-Length: 1000000\r\n\r\npartial"
+	if _, err := conn.Write([]byte(header)); err != nil {
+		t.Fatalf("write stalled request: %v", err)
+	}
+	// Give the server a moment to enter the body read.
+	time.Sleep(100 * time.Millisecond)
+
+	started := time.Now()
+	cancel()
+	deadline := time.Now().Add(4 * time.Second)
+	for ctrl.Running() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if ctrl.Running() {
+		t.Fatal("controller still running after context cancellation")
+	}
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Fatalf("cancellation took too long: %v", elapsed)
+	}
+	if err := ctrl.Stop(context.Background()); err != nil {
+		t.Errorf("Stop after cancellation: %v", err)
+	}
+}
+
 func TestControllerRefusesWithoutValidKey(t *testing.T) {
 	cfg := config.Default()
 	cfg.Tashnet.Key = ""

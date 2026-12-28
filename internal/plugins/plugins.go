@@ -79,18 +79,27 @@ type cached struct {
 	dur     time.Duration
 }
 
+type pluginFlight struct {
+	done chan struct{}
+	res  Result
+}
+
 type Manager struct {
 	mu        sync.Mutex
 	cfg       config.Config
 	manifests []Manifest
 	broken    []PluginStatus
 	cache     map[string]cached
+	flights   map[string]*pluginFlight
 }
 
-var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,39}$`)
+var (
+	idRe      = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,39}$`)
+	envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+)
 
 func NewManager(cfg config.Config) *Manager {
-	m := &Manager{cfg: cfg, cache: map[string]cached{}}
+	m := &Manager{cfg: cfg, cache: map[string]cached{}, flights: map[string]*pluginFlight{}}
 	_ = m.Reload()
 	return m
 }
@@ -218,8 +227,31 @@ func validateManifest(mf *Manifest, dir string, cfg config.Config) error {
 	if mf.Timeout > 120 {
 		mf.Timeout = 120
 	}
+	envKeys := make([]string, 0, len(mf.Env))
+	for k := range mf.Env {
+		envKeys = append(envKeys, k)
+	}
+	sort.Strings(envKeys)
+	for _, k := range envKeys {
+		if err := validateEnvName(k); err != nil {
+			return err
+		}
+	}
 	if _, err := resolveEntry(dir, mf.Entry); err != nil {
 		return err
+	}
+	return nil
+}
+
+// validateEnvName rejects malformed environment variable names and the
+// reserved TASH_* prefix. Plugins cannot override the variables Tash injects
+// into every run (TASH_PLUGIN_ID, TASH_HOSTNAME, ...).
+func validateEnvName(k string) error {
+	if !envNameRe.MatchString(k) {
+		return fmt.Errorf("invalid environment variable name %q", k)
+	}
+	if strings.HasPrefix(strings.ToUpper(k), "TASH_") {
+		return fmt.Errorf("environment variable %q uses reserved TASH_ prefix", k)
 	}
 	return nil
 }
@@ -338,9 +370,45 @@ func (m *Manager) RunNow(ctx context.Context, id string) (Result, error) {
 	if !found {
 		return Result{}, fmt.Errorf("plugin %q not found or invalid", id)
 	}
-	res := m.run(ctx, cfg, mf)
-	m.store(mf.ID, res)
+	res := m.runShared(ctx, cfg, mf)
 	return res, nil
+}
+
+// runShared ensures at most one plugin process runs per plugin id at a time.
+// Callers that overlap with an in-flight run join it instead of starting a
+// duplicate process; only the leader stores the result, so a slower older run
+// can never overwrite a result from a newer one.
+func (m *Manager) runShared(ctx context.Context, cfg config.Config, mf Manifest) Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	m.mu.Lock()
+	if m.flights == nil {
+		m.flights = map[string]*pluginFlight{}
+	}
+	if f, ok := m.flights[mf.ID]; ok {
+		m.mu.Unlock()
+		select {
+		case <-f.done:
+			return f.res
+		case <-ctx.Done():
+			return Result{At: time.Now(), Error: ctx.Err().Error()}
+		}
+	}
+	f := &pluginFlight{done: make(chan struct{})}
+	m.flights[mf.ID] = f
+	m.mu.Unlock()
+
+	res := m.run(ctx, cfg, mf)
+	f.res = res
+	m.store(mf.ID, res)
+	m.mu.Lock()
+	if m.flights[mf.ID] == f {
+		delete(m.flights, mf.ID)
+	}
+	m.mu.Unlock()
+	close(f.done)
+	return res
 }
 
 func (m *Manager) store(id string, res Result) {
@@ -477,6 +545,11 @@ func pluginEnvironment(cfg config.Config, mf Manifest, host string) ([]string, b
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
+		// validateManifest rejects these, but stay defensive for callers that
+		// build a Manifest directly.
+		if validateEnvName(k) != nil {
+			continue
+		}
 		env = append(env, k+"="+mf.Env[k])
 	}
 	return env, !cfg.Plugins.InheritEnv
@@ -524,8 +597,7 @@ func (m *Manager) Collect(ctx context.Context) ([]Widget, []PluginStatus) {
 				defer wg.Done()
 				sem <- struct{}{}
 				defer func() { <-sem }()
-				res := m.run(ctx, cfg, mf)
-				m.store(mf.ID, res)
+				_ = m.runShared(ctx, cfg, mf)
 			}(mf)
 		}
 		wg.Wait()

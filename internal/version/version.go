@@ -15,7 +15,7 @@ var (
 
 const (
 	AppName     = "Tash"
-	Codename    = "Nebula"
+	Codename    = "Aurora"
 	Tagline     = "Your Network , At A Glace."
 	Company     = "Nypr Studioz"
 	CreatorOne  = "Opencode"

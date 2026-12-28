@@ -275,8 +275,6 @@ func (a *App) nasSwitchTarget(next int) tea.Cmd {
 func (a *App) updateNAS(msg tea.KeyMsg) tea.Cmd {
 	key := msg.String()
 	entries := a.nasEntries()
-	quotaKey, uploadKey, newDirKey := a.cfg.Key("nas_quota"), a.cfg.Key("nas_upload"), a.cfg.Key("nas_newdir")
-	deleteKey, openKey, deviceKey, toggleKey := a.cfg.Key("nas_delete"), a.cfg.Key("nas_open"), a.cfg.Key("nas_device"), a.cfg.Key("nas_toggle")
 	switch key {
 	case "up", "k":
 		if len(entries) > 0 {
@@ -312,46 +310,45 @@ func (a *App) updateNAS(msg tea.KeyMsg) tea.Cmd {
 		}
 		return a.nasEnterDir(nasParent(a.nasDir))
 	}
-	switch key {
-	case uploadKey:
+	for _, id := range []string{"nas_quota", "nas_upload", "nas_newdir", "nas_delete", "nas_open", "nas_device", "nas_toggle"} {
+		if keyMatches(a.cfg.Key(id), key) {
+			return a.runNASAction(id)
+		}
+	}
+	if key == " " {
+		return a.runNASAction("nas_toggle")
+	}
+	return nil
+}
+
+// runNASAction executes one of the NAS page's rebindable actions by ID.
+func (a *App) runNASAction(id string) tea.Cmd {
+	switch id {
+	case "nas_upload":
 		if err := a.nasWritable(); err != nil {
 			return a.setToast(err.Error())
 		}
 		a.openPrompt("Upload to "+a.nasTargetLabel()+" — "+a.nasDir,
 			"Local path of the file to upload. It is stored as a new file in the current folder.", "", "nas_upload")
 		return nil
-	case newDirKey:
+	case "nas_newdir":
 		if err := a.nasWritable(); err != nil {
 			return a.setToast(err.Error())
 		}
 		a.openPrompt("New folder in "+a.nasTargetLabel()+" — "+a.nasDir, "Folder name", "", "nas_mkdir")
 		return nil
-	case deleteKey:
+	case "nas_delete":
 		return a.nasDeleteSelected()
-	case openKey:
-		e, ok := a.nasSelected()
-		if !ok {
-			return nil
-		}
-		if _, isPeer := a.nasTargetPeer(); isPeer {
-			return a.setToast("Remote files stay on their device — press enter to download a copy")
-		}
-		if a.demo {
-			return a.setToast("Demo mode — " + e.Path + " is simulated")
-		}
-		p, err := tashnet.LocalNASPath(a.cfg, e.Path)
-		if err != nil {
-			return a.setToast("Could not open: " + err.Error())
-		}
-		return a.openTarget(p)
-	case deviceKey:
+	case "nas_open":
+		return a.previewNASSelected()
+	case "nas_device":
 		peers := a.nasPeers()
 		next := a.nasTarget + 1
 		if next > len(peers) {
 			next = 0
 		}
 		return a.nasSwitchTarget(next)
-	case quotaKey:
+	case "nas_quota":
 		if a.demo {
 			return a.setToast("Demo mode — NAS changes are simulated")
 		}
@@ -359,7 +356,7 @@ func (a *App) updateNAS(msg tea.KeyMsg) tea.Cmd {
 			"Total space shared over Tashnet. Examples: 10G, 512M, 2T. Bare numbers are GiB (min 1M, max 10T).",
 			formatNASQuota(a.cfg.NAS.QuotaBytes), "nas_quota")
 		return nil
-	case toggleKey, " ":
+	case "nas_toggle":
 		if a.demo {
 			return a.setToast("Demo mode — NAS changes are simulated")
 		}

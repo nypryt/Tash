@@ -31,6 +31,8 @@ func (a *App) overlayBoxLines(mainW, mainH int) []string {
 		return a.themeEditorBoxLines(mainW, mainH)
 	case overlayGradientEditor:
 		return a.gradientEditorBoxLines(mainW, mainH)
+	case overlaySearch:
+		return a.searchBoxLines(mainW, mainH)
 	}
 	return nil
 }

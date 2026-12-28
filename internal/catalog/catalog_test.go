@@ -1,14 +1,19 @@
 package catalog
 
 import (
+	"context"
+	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"tash.dev/tash/internal/config"
+	"tash.dev/tash/internal/execx"
 )
 
 func TestEmbeddedCatalogIntegrity(t *testing.T) {
@@ -334,5 +339,180 @@ func TestSystemAppsHaveUninstallPlansWhereExpected(t *testing.T) {
 	app, _ := mgr.Get("tailscale")
 	if got, want := app.Plan("freebsd"), app.Plan("linux"); len(got) != len(want) {
 		t.Errorf("freebsd plan should fall back to linux")
+	}
+}
+
+func TestCheckPortsDetailedBindProtoAndClassification(t *testing.T) {
+	// Grab a TCP port on all interfaces and keep it occupied.
+	ln, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatalf("listen tcp: %v", err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	inst := NewInstaller(config.Default())
+
+	// A TCP listener on the wildcard address is a detected conflict for a TCP
+	// port, but must not affect a UDP-only port check.
+	tcpApp := App{ID: "tcpapp", Ports: []Port{{Key: "web", Label: "Web UI", Port: port, Proto: "tcp"}}}
+	conflicts := inst.CheckPortsDetailed(tcpApp)
+	if len(conflicts) != 1 || !conflicts[0].Detected || conflicts[0].Proto != "tcp" {
+		t.Fatalf("expected detected TCP conflict on wildcard bind, got %+v", conflicts)
+	}
+	if !strings.Contains(conflicts[0].String(), "already in use") {
+		t.Errorf("detected conflict text = %q", conflicts[0].String())
+	}
+	udpOnly := App{ID: "udpapp", Ports: []Port{{Key: "dns", Label: "DNS", Port: port, Proto: "udp"}}}
+	if got := inst.CheckPortsDetailed(udpOnly); len(got) != 0 {
+		t.Errorf("UDP check should be independent of TCP listener, got %+v", got)
+	}
+
+	// UDP listeners are probed separately too.
+	pc, err := net.ListenPacket("udp", ":0")
+	if err != nil {
+		t.Fatalf("listen udp: %v", err)
+	}
+	defer pc.Close()
+	uport := pc.LocalAddr().(*net.UDPAddr).Port
+	udpBusy := App{ID: "udpbusy", Ports: []Port{{Key: "dns", Label: "DNS", Port: uport, Proto: "udp"}}}
+	got := inst.CheckPortsDetailed(udpBusy)
+	if len(got) != 1 || !got[0].Detected || got[0].Proto != "udp" {
+		t.Fatalf("expected detected UDP conflict, got %+v", got)
+	}
+
+	// Non-address-in-use probe errors are reported as possible conflicts so
+	// callers can distinguish them from definite conflicts.
+	oldTCP := probeTCP
+	probeTCP = func(string) error { return errors.New("permission denied") }
+	defer func() { probeTCP = oldTCP }()
+	got = inst.CheckPortsDetailed(tcpApp)
+	if len(got) != 1 || got[0].Detected {
+		t.Fatalf("expected possible conflict, got %+v", got)
+	}
+	if !strings.Contains(got[0].String(), "could not be verified") {
+		t.Errorf("possible conflict text = %q", got[0].String())
+	}
+}
+
+func TestInstallDockerRollbackAndValidation(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("TASH_HOME", home)
+	cfg := config.Default()
+	cfg.Validate()
+	inst := NewInstaller(cfg)
+	app := App{
+		ID: "demoapp", Name: "Demo App", Description: "test", Category: "Tools", Kind: "docker",
+		Compose: "name: tash-demoapp\nservices:\n  app:\n    image: demo:new\n",
+		Ports:   []Port{{Key: "web", Label: "Web UI", Port: 18080, Proto: "tcp"}},
+	}
+	path := inst.ComposePath(app)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("old compose\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	oldFind, oldCompose, oldExec, oldTCP := findDockerBinary, dockerComposeCommand, catalogExec, probeTCP
+	defer func() {
+		findDockerBinary, dockerComposeCommand, catalogExec, probeTCP = oldFind, oldCompose, oldExec, oldTCP
+	}()
+	findDockerBinary = func() string { return "docker" }
+	dockerComposeCommand = func(context.Context, string) (string, []string, string, string, bool) {
+		return "docker", []string{"compose"}, "2.0", "plugin", true
+	}
+	probeTCP = func(string) error { return nil }
+	var ups []string
+	catalogExec = func(_ context.Context, _ time.Duration, name string, args ...string) execx.Result {
+		for _, a := range args {
+			if a == "config" {
+				return execx.Result{}
+			}
+		}
+		// Record whether compose up ran against new or restored content.
+		file := ""
+		for i, a := range args {
+			if a == "-f" && i+1 < len(args) {
+				file = args[i+1]
+			}
+		}
+		b, _ := os.ReadFile(file)
+		ups = append(ups, string(b))
+		if len(ups) == 1 {
+			return execx.Result{Err: errors.New("boom"), Stderr: "compose failed"}
+		}
+		return execx.Result{}
+	}
+	err := inst.InstallDocker(context.Background(), app, nil)
+	if err == nil || !strings.Contains(err.Error(), "compose up failed") {
+		t.Fatalf("InstallDocker error = %v, want compose failure", err)
+	}
+	got, _ := os.ReadFile(path)
+	if string(got) != "old compose\n" {
+		t.Fatalf("previous compose not restored, got %q", got)
+	}
+	if len(ups) != 2 || !strings.Contains(ups[0], "demo:new") || !strings.Contains(ups[1], "old compose") {
+		t.Fatalf("expected deploy then rollback redeploy, got %d calls: %+v", len(ups), ups)
+	}
+	if !strings.Contains(err.Error(), "previous compose restored") {
+		t.Errorf("error should mention restore: %v", err)
+	}
+
+	// A validation failure must leave the live compose file untouched and not
+	// attempt compose up.
+	ups = nil
+	var sawTmpValidation bool
+	catalogExec = func(_ context.Context, _ time.Duration, name string, args ...string) execx.Result {
+		for i, a := range args {
+			if a == "config" && i >= 1 {
+				sawTmpValidation = strings.Contains(args[i-1], ".compose-")
+				return execx.Result{Err: errors.New("invalid"), Stderr: "bad yaml"}
+			}
+		}
+		ups = append(ups, "unexpected")
+		return execx.Result{}
+	}
+	if err := inst.InstallDocker(context.Background(), app, nil); err == nil || !strings.Contains(err.Error(), "validation failed") {
+		t.Fatalf("validation error = %v", err)
+	}
+	if !sawTmpValidation {
+		t.Error("compose config validation should run against the temporary file")
+	}
+	if len(ups) != 0 {
+		t.Errorf("compose up ran despite failed validation: %+v", ups)
+	}
+	got, _ = os.ReadFile(path)
+	if string(got) != "old compose\n" {
+		t.Errorf("failed validation changed live compose: %q", got)
+	}
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".tmp") {
+			t.Errorf("leftover temp file after failed validation: %s", e.Name())
+		}
+	}
+
+	// A port claimed after the UI precheck aborts deployment and preserves the
+	// previous compose file.
+	probeTCP = func(string) error { return errors.New("listen tcp :18080: bind: address already in use") }
+	catalogExec = func(_ context.Context, _ time.Duration, name string, args ...string) execx.Result {
+		for _, a := range args {
+			if a == "config" {
+				return execx.Result{}
+			}
+		}
+		ups = append(ups, "unexpected up")
+		return execx.Result{}
+	}
+	ups = nil
+	if err := inst.InstallDocker(context.Background(), app, nil); err == nil || !strings.Contains(err.Error(), "port conflict") {
+		t.Fatalf("port conflict error = %v", err)
+	}
+	if len(ups) != 0 {
+		t.Errorf("compose up ran despite port conflict: %+v", ups)
+	}
+	got, _ = os.ReadFile(path)
+	if string(got) != "old compose\n" {
+		t.Errorf("port conflict changed live compose: %q", got)
 	}
 }

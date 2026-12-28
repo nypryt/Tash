@@ -6,6 +6,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"tash.dev/tash/internal/config"
@@ -236,6 +238,11 @@ func validate(a App) error {
 		if p.Port < 1 || p.Port > 65535 {
 			return fmt.Errorf("catalog %s: port %d out of range", a.ID, p.Port)
 		}
+		switch strings.ToLower(strings.TrimSpace(p.Proto)) {
+		case "", "tcp", "udp", "both", "tcp+udp", "tcp/udp":
+		default:
+			return fmt.Errorf("catalog %s: invalid port protocol %q", a.ID, p.Proto)
+		}
 	}
 	allowed := map[string]bool{"data": true, "tz": true, "puid": true, "pgid": true, "name": true, "app": true}
 	for k := range portKeys {
@@ -318,46 +325,240 @@ func (i *Installer) ComposePath(app App) string {
 	return filepath.Join(i.Cfg.StacksDir(), app.ID, "compose.yaml")
 }
 
-// WriteCompose renders and writes the app's compose file.
+// Seams for tests so compose deployment and port probing can be exercised
+// without Docker or real listeners.
+var (
+	findDockerBinary     = docker.FindBinary
+	dockerComposeCommand = docker.ComposeCommand
+	catalogExec          = execx.Run
+	probeTCP             = func(addr string) error {
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			return err
+		}
+		return ln.Close()
+	}
+	probeUDP = func(addr string) error {
+		pc, err := net.ListenPacket("udp", addr)
+		if err != nil {
+			return err
+		}
+		return pc.Close()
+	}
+)
+
+func validateRenderedCompose(content string) error {
+	s := strings.ReplaceAll(content, "\r\n", "\n")
+	if strings.TrimSpace(s) == "" {
+		return errors.New("rendered compose file is empty")
+	}
+	if strings.IndexByte(s, 0) >= 0 {
+		return errors.New("rendered compose file contains NUL bytes")
+	}
+	if tokenRe.MatchString(s) {
+		return errors.New("rendered compose file contains unresolved template tokens")
+	}
+	if !strings.Contains("\n"+s, "\nservices:") {
+		return errors.New("rendered compose file has no services section")
+	}
+	return nil
+}
+
+func replaceFile(tmpName, path string) error {
+	if err := os.Rename(tmpName, path); err != nil {
+		// Windows can refuse replacement if a scanner has the file open.
+		time.Sleep(30 * time.Millisecond)
+		if err2 := os.Rename(tmpName, path); err2 != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeTempFile writes content to a synced owner-only temp file in dir and
+// returns its path.
+func writeTempFile(dir, pattern string, content []byte) (string, error) {
+	tmp, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		return "", err
+	}
+	tmpName := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		// Windows has limited POSIX permission support; not fatal.
+		_ = err
+	}
+	if _, err := tmp.Write(content); err != nil {
+		cleanup()
+		return "", err
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return "", err
+	}
+	return tmpName, nil
+}
+
+// prepareCompose renders the compose file to a temporary sibling file and
+// validates the bytes that actually landed on disk. The caller must remove
+// the temporary file if it is not renamed into place.
+func (i *Installer) prepareCompose(app App) (tmpPath, path string, err error) {
+	rendered, err := i.ComposePreview(app)
+	if err != nil {
+		return "", "", err
+	}
+	if err := validateRenderedCompose(rendered); err != nil {
+		return "", "", err
+	}
+	path = i.ComposePath(app)
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", "", err
+	}
+	tmpPath, err = writeTempFile(dir, ".compose-*.tmp", []byte(rendered))
+	if err != nil {
+		return "", "", err
+	}
+	got, err := os.ReadFile(tmpPath)
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		return "", "", err
+	}
+	if string(got) != rendered {
+		_ = os.Remove(tmpPath)
+		return "", "", errors.New("temporary compose file verification failed")
+	}
+	if err := validateRenderedCompose(string(got)); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", "", err
+	}
+	return tmpPath, path, nil
+}
+
+// WriteCompose renders and atomically writes the app's compose file. The
+// previous file is only replaced after the new content has been written and
+// validated in a temporary file.
 func (i *Installer) WriteCompose(app App) (string, error) {
-	mgr, err := Load()
+	tmpPath, path, err := i.prepareCompose(app)
 	if err != nil {
 		return "", err
 	}
-	rendered, err := mgr.RenderCompose(app, i.Cfg)
-	if err != nil {
-		return "", err
-	}
-	path := i.ComposePath(app)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return "", err
-	}
-	if err := os.WriteFile(path, []byte(rendered), 0o600); err != nil {
+	defer os.Remove(tmpPath)
+	if err := replaceFile(tmpPath, path); err != nil {
 		return "", err
 	}
 	return path, nil
 }
 
-// CheckPorts returns human-readable conflicts for the app's host ports.
-func (i *Installer) CheckPorts(app App) []string {
-	var conflicts []string
+// PortConflict describes a host port that is occupied or could not be
+// verified before installation. Detected conflicts are definite bind
+// failures (address already in use); possible conflicts are probes that could
+// not complete for another reason, such as a permission error.
+type PortConflict struct {
+	Port     Port
+	Proto    string
+	Address  string
+	Detected bool
+	Reason   string
+}
+
+func (c PortConflict) String() string {
+	label := strings.TrimSpace(c.Port.Label)
+	if label == "" {
+		label = strings.TrimSpace(c.Port.Key)
+	}
+	if label == "" {
+		label = "Port"
+	}
+	where := fmt.Sprintf(":%d/%s", c.Port.Port, c.Proto)
+	if c.Detected {
+		return fmt.Sprintf("%s %s is already in use", label, where)
+	}
+	reason := strings.TrimSpace(c.Reason)
+	if reason == "" {
+		reason = "probe failed"
+	}
+	return fmt.Sprintf("%s %s could not be verified (%s)", label, where, reason)
+}
+
+func intendedProtos(proto string) []string {
+	switch strings.ToLower(strings.TrimSpace(proto)) {
+	case "", "tcp":
+		return []string{"tcp"}
+	case "udp":
+		return []string{"udp"}
+	case "both", "tcp+udp", "tcp/udp":
+		return []string{"tcp", "udp"}
+	default:
+		return nil
+	}
+}
+
+func isAddrInUse(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "address already in use") ||
+		strings.Contains(msg, "only one usage of each socket address") ||
+		strings.Contains(msg, "eaddrinuse")
+}
+
+// CheckPortsDetailed probes each declared host port on the address Docker
+// will publish it on: all interfaces (Compose templates do not specify a
+// host IP). TCP and UDP are checked independently and failures are
+// classified as detected conflicts or inconclusive probes.
+func (i *Installer) CheckPortsDetailed(app App) []PortConflict {
+	var conflicts []PortConflict
 	for _, p := range app.Ports {
-		if p.Port < 1 {
+		if p.Port < 1 || p.Port > 65535 {
 			continue
 		}
-		network := strings.ToLower(p.Proto)
-		if network == "" {
-			network = "tcp"
+		addr := net.JoinHostPort("", strconv.Itoa(p.Port))
+		for _, proto := range intendedProtos(p.Proto) {
+			var err error
+			switch proto {
+			case "tcp":
+				err = probeTCP(addr)
+			case "udp":
+				err = probeUDP(addr)
+			}
+			if err == nil {
+				continue
+			}
+			conflicts = append(conflicts, PortConflict{
+				Port:     p,
+				Proto:    proto,
+				Address:  addr,
+				Detected: isAddrInUse(err),
+				Reason:   strings.TrimSpace(err.Error()),
+			})
 		}
-		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(p.Port))
-		conn, err := net.Listen(network, addr)
-		if err != nil {
-			conflicts = append(conflicts, fmt.Sprintf("%s :%d (%s)", p.Label, p.Port, network))
-			continue
-		}
-		_ = conn.Close()
 	}
 	return conflicts
+}
+
+// CheckPorts returns human-readable conflicts for the app's host ports.
+func (i *Installer) CheckPorts(app App) []string {
+	conflicts := i.CheckPortsDetailed(app)
+	if len(conflicts) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(conflicts))
+	for _, c := range conflicts {
+		out = append(out, c.String())
+	}
+	return out
 }
 
 func composeArgs(prefix []string, project, file string, rest ...string) []string {
@@ -367,35 +568,113 @@ func composeArgs(prefix []string, project, file string, rest ...string) []string
 	return args
 }
 
-// InstallDocker writes the compose file and brings the stack up.
+// restoreCompose restores the previous compose file after a failed deploy.
+func restoreCompose(path string, prev []byte, existed bool) error {
+	if !existed {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	dir := filepath.Dir(path)
+	tmpName, err := writeTempFile(dir, ".compose-restore-*.tmp", prev)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmpName)
+	return replaceFile(tmpName, path)
+}
+
+// InstallDocker writes the compose file and brings the stack up. It validates
+// the rendered compose in a temporary file before replacing any previous
+// file, rechecks ports right before deployment, and restores the previous
+// compose file and stack if deployment fails.
 func (i *Installer) InstallDocker(ctx context.Context, app App, log func(string)) error {
 	if !app.IsDocker() {
 		return fmt.Errorf("%s is not a Docker app", app.ID)
 	}
-	path, err := i.WriteCompose(app)
-	if err != nil {
-		return err
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	bin := docker.FindBinary()
+	bin := findDockerBinary()
 	if bin == "" {
 		return fmt.Errorf("docker is not installed")
 	}
-	composeBin, prefix, _, _, ok := docker.ComposeCommand(ctx, bin)
+	composeBin, prefix, _, _, ok := dockerComposeCommand(ctx, bin)
 	if !ok {
 		return fmt.Errorf("Docker Compose v2 is not available")
 	}
+
+	path := i.ComposePath(app)
+	prev, prevErr := os.ReadFile(path)
+	prevExists := prevErr == nil
+	if prevErr != nil && !os.IsNotExist(prevErr) {
+		return prevErr
+	}
+
+	tmpPath, path, err := i.prepareCompose(app)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmpPath)
+
+	// Let Docker Compose validate the temporary file before it replaces the
+	// live compose file.
+	valArgs := composeArgs(prefix, "tash-"+app.ID, tmpPath, "config", "--quiet")
+	vres := catalogExec(ctx, 30*time.Second, composeBin, valArgs...)
+	if !vres.OK() {
+		return fmt.Errorf("compose validation failed: %s", vres.Summary())
+	}
+
+	// Another process may claim a port between the UI's precheck and the
+	// deploy; check again as late as possible.
+	for _, c := range i.CheckPortsDetailed(app) {
+		if c.Detected {
+			return fmt.Errorf("port conflict: %s", c.String())
+		}
+		if log != nil {
+			log("warning: " + c.String())
+		}
+	}
+
+	if err := replaceFile(tmpPath, path); err != nil {
+		return err
+	}
+
 	args := composeArgs(prefix, "tash-"+app.ID, path, "up", "-d", "--remove-orphans")
 	if log != nil {
 		log("docker " + strings.Join(args, " "))
 	}
-	res := execx.Run(ctx, 20*time.Minute, composeBin, args...)
+	res := catalogExec(ctx, 20*time.Minute, composeBin, args...)
 	if log != nil && res.Output() != "" {
 		log(res.Output())
 	}
-	if !res.OK() {
-		return fmt.Errorf("compose up failed: %s", res.Summary())
+	if res.OK() {
+		return nil
 	}
-	return nil
+	upErr := fmt.Errorf("compose up failed: %s", res.Summary())
+	if err := restoreCompose(path, prev, prevExists); err != nil {
+		return fmt.Errorf("%w; restoring previous compose failed: %v", upErr, err)
+	}
+	if !prevExists {
+		return upErr
+	}
+	// Bring the previous version back up so the machine matches the restored
+	// compose file.
+	rctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	rargs := composeArgs(prefix, "tash-"+app.ID, path, "up", "-d", "--remove-orphans")
+	if log != nil {
+		log("restoring previous compose: docker " + strings.Join(rargs, " "))
+	}
+	rres := catalogExec(rctx, 10*time.Minute, composeBin, rargs...)
+	if log != nil && rres.Output() != "" {
+		log(rres.Output())
+	}
+	if !rres.OK() {
+		return fmt.Errorf("%w; previous compose restored but redeploy failed: %s", upErr, rres.Summary())
+	}
+	return fmt.Errorf("%w (previous compose restored)", upErr)
 }
 
 // UninstallDocker brings the stack down. Data is kept unless removeData.

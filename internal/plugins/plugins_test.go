@@ -226,6 +226,11 @@ func TestManifestValidation(t *testing.T) {
 		{"escaping entry", Manifest{ID: "escape", Entry: "../run.sh"}, false},
 		{"missing entry file", Manifest{ID: "missing", Entry: "nope.sh"}, false},
 		{"empty entry", Manifest{ID: "empty", Entry: ""}, false},
+		{"valid env", Manifest{ID: "envok", Entry: "run.sh", Env: map[string]string{"MANIFEST_VALUE": "1"}}, true},
+		{"bad env name", Manifest{ID: "envbad", Entry: "run.sh", Env: map[string]string{"BAD-NAME": "1"}}, false},
+		{"env name starts digit", Manifest{ID: "envdigit", Entry: "run.sh", Env: map[string]string{"1BAD": "1"}}, false},
+		{"reserved env upper", Manifest{ID: "envrash", Entry: "run.sh", Env: map[string]string{"TASH_HOSTNAME": "x"}}, false},
+		{"reserved env lower", Manifest{ID: "envrlow", Entry: "run.sh", Env: map[string]string{"tash_plugin_id": "x"}}, false},
 	}
 	for _, tc := range cases {
 		mf := tc.mf

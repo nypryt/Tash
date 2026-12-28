@@ -12,6 +12,7 @@ import (
 	"tash.dev/tash/internal/config"
 	"tash.dev/tash/internal/platform"
 	"tash.dev/tash/internal/tashnet"
+	"tash.dev/tash/internal/update"
 )
 
 type settingKind int
@@ -229,6 +230,8 @@ func (a *App) settingItems() []settingItem {
 		desc: "Offline zoomable world map with device locations and DERP relays. Also requires the Tailscale module."})
 	add(settingItem{kind: setToggle, id: "mod_nas", label: "NAS", value: boolLabel(c.Modules.NAS), status: boolStatus(c.Modules.NAS),
 		desc: "The Tashnet NAS page: shared storage space, local and peer folders, uploads, downloads and the space allocation."})
+	add(settingItem{kind: setToggle, id: "mod_pihole", label: "Pi-hole", value: boolLabel(c.Modules.PiHole), status: boolStatus(c.Modules.PiHole),
+		desc: "The Pi-hole page: DNS blocking stats, query counters and blocking toggle for a Pi-hole v5 or v6 server."})
 
 	// Deck cards -------------------------------------------------------------
 	section("Deck Cards")
@@ -296,6 +299,32 @@ func (a *App) settingItems() []settingItem {
 	add(settingItem{kind: setAction, id: "view_key", label: "Show key & join steps", value: "View",
 		desc: "Show the current network key, its public network ID and step-by-step instructions for joining another device."})
 
+	// Pi-hole ----------------------------------------------------------------
+	section("Pi-hole")
+	phURL := c.PiHole.URL
+	if phURL == "" {
+		phURL = "not set"
+	}
+	add(settingItem{kind: setText, id: "pihole_url", label: "Pi-hole URL", value: phURL,
+		desc: "Web address of your Pi-hole server, for example http://pi.hole or http://192.168.1.10:8089. The Pi-hole page reads DNS statistics and blocking controls from this server.",
+		hint: "enter URL"})
+	phToken := "not set"
+	if strings.TrimSpace(c.PiHole.APIToken) != "" {
+		phToken = "set"
+	}
+	add(settingItem{kind: setText, id: "pihole_token", label: "API token (v5)", value: phToken,
+		desc: "Legacy Pi-hole v5 API token (shown in Pi-hole Settings → API/Web interface). Stored only in your local config file and never displayed again. Leave empty in the prompt to clear.",
+		hint: "enter token · blank clears"})
+	phPass := "not set"
+	if strings.TrimSpace(c.PiHole.Password) != "" {
+		phPass = "set"
+	}
+	add(settingItem{kind: setText, id: "pihole_password", label: "Password (v6)", value: phPass,
+		desc: "Pi-hole v6 admin or app password used to create a short-lived API session. Stored only in your local config file and never displayed again. Leave empty in the prompt to clear.",
+		hint: "enter password · blank clears"})
+	add(settingItem{kind: setNumber, id: "pihole_timeout", label: "Pi-hole timeout", value: fmt.Sprintf("%ds", c.PiHole.TimeoutSeconds),
+		desc: "How long Tash waits for Pi-hole API requests before showing the server as unreachable."})
+
 	// Privacy ----------------------------------------------------------------
 	section("Privacy")
 	add(settingItem{kind: setToggle, id: "privacy_enabled", label: "Privacy mode", value: boolLabel(c.Privacy.Enabled), status: boolStatus(c.Privacy.Enabled),
@@ -347,6 +376,30 @@ func (a *App) settingItems() []settingItem {
 			desc: ka.Desc + " Press enter and type a single key, or a key name such as space, esc, tab, enter, backspace or ctrl+k.",
 			hint: "enter rebind"})
 	}
+
+	// Updates ----------------------------------------------------------------
+	section("Updates")
+	betaDesc := "Use the preview branch on GitHub instead of the stable main branch for update checks and source downloads."
+	if c.BetaRelease {
+		betaDesc += " Warning: beta builds could have very bad issues, unfinished work, or break or corrupt your data."
+	}
+	add(settingItem{kind: setToggle, id: "beta_release", label: "Beta release channel", value: boolLabel(c.BetaRelease), status: boolStatus(c.BetaRelease),
+		desc: betaDesc})
+	checkDesc := "Check GitHub for the latest Tash version on the " + update.Branch(c.BetaRelease) + " branch. When a newer version is found, its source archive is downloaded to Downloads/Tash."
+	if c.BetaRelease {
+		checkDesc += " Beta warning: preview builds could have very bad issues, unfinished work, or break or corrupt your data."
+	}
+	if a.updateBusy {
+		checkDesc += " Checking now…"
+	} else if a.updateNotice != "" {
+		checkDesc += " Last result: " + a.updateNotice + "."
+	}
+	checkVal := "Check"
+	if a.updateBusy {
+		checkVal = "Checking…"
+	}
+	add(settingItem{kind: setAction, id: "check_update", label: "Check for update", value: checkVal,
+		desc: checkDesc, hint: "enter check and download source"})
 
 	// Config & data ----------------------------------------------------------
 	section("Config & Data")
@@ -562,6 +615,16 @@ func (a *App) toggleSetting(id string) tea.Cmd {
 	case "mod_nas":
 		c.Modules.NAS = !c.Modules.NAS
 		toast = "NAS module " + boolLabel(c.Modules.NAS)
+	case "mod_pihole":
+		c.Modules.PiHole = !c.Modules.PiHole
+		toast = "Pi-hole module " + boolLabel(c.Modules.PiHole)
+		refresh = true
+	case "beta_release":
+		c.BetaRelease = !c.BetaRelease
+		toast = "Beta release channel " + boolLabel(c.BetaRelease) + " — updates use " + update.Branch(c.BetaRelease)
+		if c.BetaRelease {
+			toast = "Beta release channel On — beta builds could have very bad issues, unfinished work, or break or corrupt your data"
+		}
 	case "map_relays":
 		c.Map.ShowRelays = !c.Map.ShowRelays
 		toast = "DERP relays " + boolLabel(c.Map.ShowRelays) + " on the map"
@@ -685,6 +748,10 @@ func (a *App) adjustSettingNumber(id string, dir int) tea.Cmd {
 	case "plugins_timeout":
 		c.Plugins.TimeoutSeconds = clampInt(c.Plugins.TimeoutSeconds+dir, 2, 120)
 		toast = fmt.Sprintf("Plugin timeout %ds", c.Plugins.TimeoutSeconds)
+	case "pihole_timeout":
+		c.PiHole.TimeoutSeconds = clampInt(c.PiHole.TimeoutSeconds+dir, 1, 30)
+		toast = fmt.Sprintf("Pi-hole timeout %ds", c.PiHole.TimeoutSeconds)
+		refresh = true
 	default:
 		return nil
 	}
@@ -717,6 +784,18 @@ func (a *App) promptForSetting(id string) tea.Cmd {
 		a.openPrompt("Clock Timezone",
 			"IANA timezone name such as Europe/Stockholm, America/New_York or UTC. Leave empty (or type system) to use this computer's local time.",
 			a.cfg.ClockTimezone, "set_clock_timezone")
+	case "pihole_url":
+		a.openPrompt("Pi-hole URL",
+			"Web address of your Pi-hole server, for example http://pi.hole or http://192.168.1.10:8089. Leave empty to clear.",
+			a.cfg.PiHole.URL, "set_pihole_url")
+	case "pihole_token":
+		a.openPrompt("Pi-hole API Token (v5)",
+			"Legacy Pi-hole v5 API token. Leave empty to clear the stored token.",
+			"", "set_pihole_token")
+	case "pihole_password":
+		a.openPrompt("Pi-hole Password (v6)",
+			"Pi-hole v6 admin or app password. Leave empty to clear the stored password.",
+			"", "set_pihole_password")
 	default:
 		if strings.HasPrefix(id, "key_") {
 			action := strings.TrimPrefix(id, "key_")
@@ -726,7 +805,7 @@ func (a *App) promptForSetting(id string) tea.Cmd {
 			}
 			cur := a.cfg.Key(action)
 			a.openPrompt("Rebind — "+ka.Label,
-				"Current key: "+config.KeyLabel(cur)+". Press a key (for example ctrl+k) or type a key name such as space, tab, shift+tab or ctrl+k, then press enter. Reserved navigation and editing keys cannot be bound.",
+				"Current key: "+config.KeyLabel(cur)+". Press a key (for example ctrl+k) or type a key name such as space, tab, shift+tab, f5, up or ctrl+k, then press enter. Every key can be bound except Ctrl+C, which always quits.",
 				"", "set_key:"+action)
 		}
 	}
@@ -761,6 +840,8 @@ func (a *App) runSettingAction(id string) tea.Cmd {
 		return a.showKeyDetail()
 	case "tashnet_agent":
 		return a.toggleAgent()
+	case "check_update":
+		return a.checkForUpdate()
 	case "plugins_sample":
 		return a.createSamplePlugin()
 	case "plugins_reload":
