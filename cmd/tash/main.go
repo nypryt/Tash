@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -211,6 +212,11 @@ func runTUI(args []string) int {
 	if err := applyOverrides(&cfg, *theme, *ascii, *compact, *noBorders); err != nil {
 		fmt.Fprintln(os.Stderr, "tash:", err)
 		return 2
+	}
+	if !*demoMode {
+		syncCtx, stopSync := context.WithCancel(context.Background())
+		defer stopSync()
+		go autoSync(syncCtx, path)
 	}
 	if err := ui.Run(cfg, path, *demoMode); err != nil {
 		fmt.Fprintln(os.Stderr, "tash:", err)
