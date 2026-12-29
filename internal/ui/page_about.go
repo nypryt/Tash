@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -17,8 +18,18 @@ func aboutMeta() string {
 
 func (a *App) updateAbout(key string) tea.Cmd {
 	switch key {
+	case "`":
+		a.aboutEgg = !a.aboutEgg
+		return nil
+	case "esc":
+		if a.aboutEgg {
+			a.aboutEgg = false
+		}
+		return nil
 	case "o":
-		return a.openTarget(version.RepoURL)
+		return a.openTarget(version.WebsiteURL)
+	case "s":
+		return a.openTarget(version.WebsiteSourceURL)
 	case "d":
 		return a.openTarget(version.DocsURL)
 	case "i":
@@ -28,6 +39,94 @@ func (a *App) updateAbout(key string) tea.Cmd {
 		return nil
 	}
 	return nil
+}
+
+// aboutEggLines renders the full-screen "`" easter egg: a flowing 01010
+// stream painted in the active theme with a large themed TASH wordmark
+// centered on top.
+func (a *App) aboutEggLines(w, h int) []string {
+	if w < 1 || h < 1 {
+		return nil
+	}
+	p := a.palette()
+	unicodeArt := []string{
+		"████████╗ █████╗ ███████╗██╗  ██╗",
+		"╚══██╔══╝██╔══██╗██╔════╝██║  ██║",
+		"   ██║   ███████║███████╗███████║",
+		"   ██║   ██╔══██║╚════██║██╔══██║",
+		"   ██║   ██║  ██║███████║██║  ██║",
+		"   ╚═╝   ╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝",
+	}
+	asciiArt := []string{
+		"#####  ###   ####  #   #",
+		"  #   #   #  #     #   #",
+		"  #   #####  ####  #####",
+		"  #   #   #     #  #   #",
+		"  #   #   #  ####  #   #",
+	}
+	art := asciiArt
+	if a.cfg.UseUnicode && w >= 40 && h >= len(unicodeArt)+4 {
+		art = unicodeArt
+	} else if w < len(asciiArt[0])+2 || h < len(art)+3 {
+		art = []string{"T A S H"}
+	}
+	artW := 0
+	for _, l := range art {
+		if lw := len([]rune(l)); lw > artW {
+			artW = lw
+		}
+	}
+	// The stream scrolls one cell per frame (and with the wall clock when not
+	// in demo mode) so the binary digits visibly flow across the background.
+	shift := a.frame
+	if !a.demo {
+		shift += int(a.now.UnixNano() / int64(250*time.Millisecond))
+	}
+	pattern := "01010"
+	bgLine := func(y, from, count int) string {
+		if count <= 0 {
+			return ""
+		}
+		var sb strings.Builder
+		// Build per-cell so the two faint theme colors alternate gently while
+		// still forming a continuous 01010 pattern.
+		for x := from; x < from+count; x++ {
+			ch := pattern[(x+y*3+shift)%len(pattern)]
+			col := p.Faint
+			if (x/5+y)%2 == 0 {
+				col = p.Border
+			}
+			sb.WriteString(fg(col).Render(string(ch)))
+		}
+		return sb.String()
+	}
+	top := maxInt(0, (h-len(art))/2)
+	var out []string
+	for y := 0; y < h; y++ {
+		ai := y - top
+		if ai >= 0 && ai < len(art) && len(art[ai]) > 0 {
+			row := art[ai]
+			aw := len([]rune(row))
+			padL := maxInt(0, (w-aw)/2)
+			padR := maxInt(0, w-padL-aw)
+			from, to := p.Secondary, p.Primary
+			if ai%2 == 1 {
+				from, to = p.Primary, p.Accent
+			}
+			styled := a.gradientText(row, from, to)
+			out = append(out, bgLine(y, 0, padL)+styled+bgLine(y, padL+aw, padR))
+			continue
+		}
+		if y == top+len(art)+1 && h >= top+len(art)+3 {
+			label := "` back to About"
+			padL := maxInt(0, (w-len(label))/2)
+			padR := maxInt(0, w-padL-len(label))
+			out = append(out, bgLine(y, 0, padL)+fg(p.Muted).Render(label)+bgLine(y, padL+len(label), padR))
+			continue
+		}
+		out = append(out, bgLine(y, 0, w))
+	}
+	return out
 }
 
 // aboutBanner returns the ASCII-art wordmark for the About page. Unicode block
@@ -202,10 +301,12 @@ func (a *App) aboutInfoLines(inner int) []string {
 	kv("Map", "offline world map · embedded land polygons, no tile downloads")
 
 	section("LINKS")
-	kv("Website", version.RepoURL)
+	kv("Website", version.WebsiteURL)
+	kv("Source", version.WebsiteSourceURL)
+	kv("Repository", version.RepoURL)
 	kv("Docs", version.DocsURL)
 	kv("Issues", version.IssuesURL)
-	body = append(body, "  "+fg(p.Faint).Render(a.trunc(a.txt("o website · d docs · i issues · l terms & license"), maxInt(4, inner-2))))
+	body = append(body, "  "+fg(p.Faint).Render(a.trunc(a.txt("o website · s site source · d docs · i issues · l terms · ` easter egg"), maxInt(4, inner-2))))
 
 	section("LICENSE & COPYRIGHT")
 	body = append(body, "  "+boldFG(p.Text).Render(version.LicenseName+" ("+version.License+")"))
@@ -217,6 +318,9 @@ func (a *App) aboutInfoLines(inner int) []string {
 }
 
 func (a *App) viewAbout(width, height int) []string {
+	if a.aboutEgg {
+		return fitViewLines(a.aboutEggLines(a.layoutWidth(), maxInt(1, a.height)), width, height)
+	}
 	meta := a.txt(aboutMeta())
 	bodyH := maxInt(1, height-a.boxChromeH())
 

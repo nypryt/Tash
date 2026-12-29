@@ -61,6 +61,11 @@ func (a *App) view() string {
 	if a.width < 64 || a.height < 16 {
 		return a.renderTooSmall()
 	}
+	if a.active == PageAbout && a.aboutEgg && a.overlay == overlayNone {
+		// Full-screen About easter egg: flowing 01010 stream plus big TASH art.
+		w := a.layoutWidth()
+		return strings.Join(a.aboutEggLines(w, a.height), "\n")
+	}
 	w := a.layoutWidth()
 	header := a.renderHeader(w)
 	footerLines := a.renderFooterLines(w)
@@ -415,7 +420,7 @@ func (a *App) pageHintPairs() []string {
 		}
 	case PageAbout:
 		return []string{
-			"o", "website", "d", "docs", "l", "terms", "?", "help", ":", "commands",
+			"o", "website", "s", "site source", "d", "docs", "l", "terms", "`", "easter egg", "?", "help",
 		}
 	}
 	return nil

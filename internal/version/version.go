@@ -8,7 +8,7 @@ import (
 
 // These values are injected at build time with -ldflags -X.
 var (
-	Version = "1.2.2"
+	Version = "1.2.3"
 	Commit  = "release"
 	Date    = "12-24-26"
 )
@@ -23,11 +23,13 @@ const (
 	Copyright   = "Copyright © 2026 Nypr Studioz. All rights reserved."
 	License     = "PolyForm-Noncommercial-1.0.0"
 	LicenseName = "PolyForm Noncommercial License 1.0.0"
-	RepoURL     = "https://github.com/nypryt/Tash"
-	DocsURL     = "https://github.com/nypryt/Tash#readme"
-	IssuesURL   = "https://github.com/nypryt/Tash/issues"
+	WebsiteURL       = "https://tashsite.pages.dev"
+	WebsiteSourceURL = "https://github.com/nypryt/tashsite"
+	RepoURL          = "https://github.com/nypryt/Tash"
+	DocsURL          = "https://tashsite.pages.dev/docs"
+	IssuesURL        = "https://github.com/nypryt/Tash/issues"
 	Protocol    = 1
-	SchemaVer   = 2
+	SchemaVer   = 3
 	TermsVer    = "1.0"
 	TashnetTag  = "Tashnet"
 )

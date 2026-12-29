@@ -22,7 +22,7 @@ import (
 // SchemaVersion is bumped when existing config files need a migration.
 const SchemaVersion = 3
 
-var Themes = []string{"aurora", "nord", "gruvbox", "dracula", "solarized", "mono"}
+var Themes = []string{"aurora", "nord", "gruvbox", "dracula", "solarized", "mono", "rainbow"}
 
 // NavPositions are the supported places for the navigation bar.
 var NavPositions = []string{"left", "right", "top", "bottom"}

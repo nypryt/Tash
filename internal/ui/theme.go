@@ -7,6 +7,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 
@@ -74,9 +75,41 @@ var palettes = map[string]Palette{
 		Panel: "#1A1A1A", PanelAlt: "#242424",
 		Land: "#8A8A8A", Ocean: "#111111", Grid: "#2A2A2A", Relay: "#D4D4D4", Track: "#333333",
 	},
+	"rainbow": rainbowPalette(0),
+}
+
+// rainbowPalette derives a vivid full palette from a hue phase (degrees).
+// With animations enabled the App shifts the phase over time so every slot
+// flows through the rainbow while keeping the same contrast relationships.
+func rainbowPalette(phase float64) Palette {
+	p := func(offset, sat, light float64) string {
+		return hslHex(phase+offset, sat, light)
+	}
+	return Palette{
+		Primary: p(0, 0.95, 0.68), Secondary: p(60, 0.92, 0.66), Accent: p(300, 0.92, 0.72),
+		Good: p(130, 0.85, 0.62), Warn: p(45, 0.96, 0.62), Bad: p(345, 0.95, 0.68),
+		Text: "#F4F5FA", Muted: "#B4BCCB", Faint: "#6F7B90",
+		Border: p(230, 0.45, 0.38), Focus: p(0, 0.95, 0.68),
+		Selection: p(250, 0.55, 0.32), OnSelection: "#FFFFFF",
+		Panel: p(240, 0.35, 0.11), PanelAlt: p(240, 0.35, 0.15),
+		Land: p(190, 0.72, 0.62), Ocean: p(235, 0.40, 0.09),
+		Grid: p(240, 0.35, 0.21), Relay: p(45, 0.96, 0.62), Track: p(240, 0.32, 0.23),
+	}
 }
 
 func (a *App) palette() Palette {
+	if a.cfg.Theme == "rainbow" {
+		phase := 0.0
+		if a.cfg.Animations {
+			// One animation step per clock tick; the wall clock in live mode
+			// also keeps the flow moving between snapshots.
+			phase = float64(a.frame)*14 + float64(a.now.UnixNano()/int64(150*time.Millisecond))%360
+			if a.demo {
+				phase = float64(a.frame) * 14
+			}
+		}
+		return rainbowPalette(phase)
+	}
 	if a.palCacheSet && a.palCacheName == a.cfg.Theme {
 		return a.palCache
 	}

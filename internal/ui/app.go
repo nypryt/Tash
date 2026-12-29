@@ -174,6 +174,8 @@ type App struct {
 	detailScroll  int
 	detailDim     bool
 
+	aboutEgg bool
+
 	toast    string
 	toastSeq int
 	quitting bool
@@ -319,6 +321,9 @@ func (a *App) gotoPage(p Page) tea.Cmd {
 		return a.setToast(pageTitles[p] + " is hidden — enable it in Settings")
 	}
 	a.active = p
+	if p != PageAbout {
+		a.aboutEgg = false
+	}
 	if p == PageMap {
 		a.mapManual = false
 	}
