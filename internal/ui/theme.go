@@ -103,7 +103,7 @@ func (a *App) palette() Palette {
 		if a.cfg.Animations {
 			// One animation step per clock tick; the wall clock in live mode
 			// also keeps the flow moving between snapshots.
-			phase = float64(a.frame)*14 + float64(a.now.UnixNano()/int64(150*time.Millisecond))%360
+			phase = float64(a.frame)*14 + float64((a.now.UnixNano()/int64(150*time.Millisecond))%360)
 			if a.demo {
 				phase = float64(a.frame) * 14
 			}

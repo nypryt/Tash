@@ -36,6 +36,9 @@ type Status struct {
 	Blocking       bool      `json:"blocking"`
 	BlockingKnown  bool      `json:"blocking_known"`
 	LatencyMS      int64     `json:"latency_ms"`
+	TopDomains     []TopItem    `json:"top_domains,omitempty"`
+	TopClients     []TopItem    `json:"top_clients,omitempty"`
+	RecentQueries  []QueryRecord `json:"recent_queries,omitempty"`
 	Err            string    `json:"err,omitempty"`
 	Updated        time.Time `json:"updated,omitempty"`
 }
@@ -190,6 +193,9 @@ func (cl *client) collectV6(ctx context.Context, st *Status) error {
 	if err := cl.getJSON(ctx, "/api/info/version", sid, &ver); err == nil {
 		st.Version = extractVersion(ver)
 	}
+	// Rich details (top domains/clients and recent queries) are best effort;
+	// the summary above is still useful if a detail endpoint is unavailable.
+	cl.collectDetailsV6(ctx, sid, st)
 	st.Reachable = true
 	return nil
 }
@@ -240,6 +246,7 @@ func (cl *client) collectV5(ctx context.Context, st *Status) error {
 			}
 		}
 	}
+	cl.collectDetailsV5(ctx, st)
 	st.Reachable = true
 	return nil
 }

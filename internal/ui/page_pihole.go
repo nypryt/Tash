@@ -209,6 +209,68 @@ func (a *App) viewPiHole(width, height int) []string {
 			add(fg(p.Muted).Render(a.trunc(kv[0], maxInt(4, inner-12))) + "  " + boldFG(p.Text).Render(kv[1]))
 		}
 	}
+	// Top queried domains and clients make the page answer "what is being
+	// queried?" rather than only showing summary counters.
+	if len(st.TopDomains) > 0 || len(st.TopClients) > 0 {
+		add("")
+		add(a.sectionRule("TOP QUERIES", -1, inner))
+		if len(st.TopDomains) > 0 {
+			add(boldFG(p.Secondary).Render("Top domains"))
+			for i, d := range st.TopDomains {
+				if i >= 5 {
+					break
+				}
+				left := "  " + fg(p.Text).Render(a.trunc(a.txt(d.Name), maxInt(6, inner-12)))
+				right := fg(p.Muted).Render(formatCount(d.Count))
+				add(alignLR(left, right, inner))
+			}
+		}
+		if len(st.TopClients) > 0 {
+			add(boldFG(p.Secondary).Render("Top clients"))
+			for i, c := range st.TopClients {
+				if i >= 4 {
+					break
+				}
+				name := c.Name
+				if c.Detail != "" {
+					name += " (" + c.Detail + ")"
+				}
+				left := "  " + fg(p.Text).Render(a.trunc(a.txt(name), maxInt(6, inner-12)))
+				right := fg(p.Muted).Render(formatCount(c.Count) + " queries")
+				add(alignLR(left, right, inner))
+			}
+		}
+	}
+	if len(st.RecentQueries) > 0 {
+		add("")
+		add(a.sectionRule("RECENT QUERIES", -1, inner))
+		for i, q := range st.RecentQueries {
+			if i >= 6 {
+				break
+			}
+			status := strings.ToUpper(q.Status)
+			if status == "" {
+				status = "—"
+			}
+			stCol := "muted"
+			switch status {
+			case "BLOCKED":
+				stCol = "err"
+			case "FORWARDED", "CACHE":
+				stCol = "ok"
+			case "REGEX", "EXTERNAL":
+				stCol = "warn"
+			}
+			domain := q.Domain
+			if q.Type != "" {
+				domain += " " + q.Type
+			}
+			left := "  " + a.statusDot(stCol) + " " + fg(p.Text).Render(a.trunc(a.txt(domain), maxInt(6, inner-24)))
+			right := fg(p.Muted).Render(a.trunc(a.txt(status), 10))
+			add(alignLR(left, right, inner))
+		}
+	}
+
 	add("")
 	add(fg(p.Faint).Render(a.trunc(a.txt(fmt.Sprintf(
 		"%s refresh · %s blocking · %s admin",

@@ -160,6 +160,27 @@ func Snapshot(t time.Time) snapshot.Snapshot {
 		BlockingKnown:  true,
 		LatencyMS:      12,
 		Updated:        now,
+		TopDomains: []pihole.TopItem{
+			{Name: "api.github.com", Count: 4832},
+			{Name: "www.youtube.com", Count: 3921},
+			{Name: "graph.instagram.com", Count: 2804},
+			{Name: "cdn.jsdelivr.net", Count: 1977},
+			{Name: "metrics.example.net", Count: 1420},
+		},
+		TopClients: []pihole.TopItem{
+			{Name: "atlas-workstation", Detail: "100.64.0.10", Count: 6820},
+			{Name: "pixel-9", Detail: "100.64.0.24", Count: 4102},
+			{Name: "living-room-tv", Detail: "100.64.0.31", Count: 3210},
+			{Name: "raspberry-pi", Detail: "100.64.0.8", Count: 1480},
+		},
+		RecentQueries: []pihole.QueryRecord{
+			{Domain: "api.github.com", Client: "100.64.0.10", Type: "A", Status: "FORWARDED", Time: now.Add(-2 * time.Second)},
+			{Domain: "ads.doubleclick.net", Client: "100.64.0.24", Type: "A", Status: "BLOCKED", Time: now.Add(-4 * time.Second)},
+			{Domain: "www.youtube.com", Client: "100.64.0.31", Type: "AAAA", Status: "CACHE", Time: now.Add(-6 * time.Second)},
+			{Domain: "graph.instagram.com", Client: "100.64.0.24", Type: "A", Status: "FORWARDED", Time: now.Add(-9 * time.Second)},
+			{Domain: "telemetry.microsoft.com", Client: "100.64.0.10", Type: "A", Status: "BLOCKED", Time: now.Add(-12 * time.Second)},
+			{Domain: "cdn.jsdelivr.net", Client: "100.64.0.10", Type: "A", Status: "CACHE", Time: now.Add(-15 * time.Second)},
+		},
 	}
 
 	return snapshot.Snapshot{

@@ -243,6 +243,7 @@ type Deck struct {
 	ShowTailscale    bool     `json:"show_tailscale"`
 	ShowTashnet      bool     `json:"show_tashnet"`
 	ShowDocker       bool     `json:"show_docker"`
+	ShowPiHole       bool     `json:"show_pihole"`
 	ShowPlugins      bool     `json:"show_plugins"`
 	ShowQuickActions bool     `json:"show_quick_actions"`
 	ShowActivity     bool     `json:"show_activity"`
@@ -296,7 +297,7 @@ type Plugins struct {
 	InheritEnv bool `json:"inherit_env,omitempty"`
 }
 
-var deckCards = []string{"system", "tailscale", "tashnet", "docker", "plugins", "quick", "activity"}
+var deckCards = []string{"system", "tailscale", "tashnet", "docker", "pihole", "plugins", "quick", "activity"}
 
 func Default() Config {
 	host, _ := os.Hostname()
@@ -331,7 +332,7 @@ func Default() Config {
 		Keymap: DefaultKeymap(),
 		Deck: Deck{
 			ShowSystem: true, ShowTailscale: true, ShowTashnet: true,
-			ShowDocker: true, ShowPlugins: true, ShowQuickActions: true,
+			ShowDocker: true, ShowPiHole: true, ShowPlugins: true, ShowQuickActions: true,
 			ShowActivity: true, Order: append([]string{}, deckCards...),
 		},
 		Map: Map{ShowRelays: true, ShowLabels: true, ShowGrid: true, AutoFit: true},
@@ -741,6 +742,8 @@ func (c Config) CardEnabled(id string) bool {
 		return c.Deck.ShowTashnet && c.Modules.Tashnet
 	case "docker":
 		return c.Deck.ShowDocker && c.Modules.Docker
+	case "pihole":
+		return c.Deck.ShowPiHole && c.Modules.PiHole
 	case "plugins":
 		return c.Deck.ShowPlugins && c.Modules.Plugins
 	case "quick":

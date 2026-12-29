@@ -63,6 +63,8 @@ func deckCardShown(c config.Config, id string) bool {
 		return c.Deck.ShowTashnet
 	case "docker":
 		return c.Deck.ShowDocker
+	case "pihole":
+		return c.Deck.ShowPiHole
 	case "plugins":
 		return c.Deck.ShowPlugins
 	case "quick":
@@ -83,6 +85,8 @@ func setDeckCardShown(c *config.Config, id string, v bool) {
 		c.Deck.ShowTashnet = v
 	case "docker":
 		c.Deck.ShowDocker = v
+	case "pihole":
+		c.Deck.ShowPiHole = v
 	case "plugins":
 		c.Deck.ShowPlugins = v
 	case "quick":
@@ -102,6 +106,8 @@ func deckCardDescription(id string) string {
 		return "Local agent state, network ID, nearby Tashnet peers and recent messages."
 	case "docker":
 		return "Engine status, running containers, images, stacks and quick tips."
+	case "pihole":
+		return "DNS blocking state, blocked percentage, top queried domains and recent queries."
 	case "plugins":
 		return "Widgets returned by your enabled plugins, with sparklines and status dots."
 	case "quick":
@@ -159,7 +165,7 @@ func (a *App) settingItems() []settingItem {
 	// Appearance -------------------------------------------------------------
 	section("Appearance")
 	add(settingItem{kind: setChoice, id: "theme", label: "Theme", value: titleCase(c.Theme),
-		desc: "Built-in or custom color theme for every panel, gauge, map cell and overlay. Press t anywhere to cycle themes. Custom themes live in the themes folder as JSON files.",
+		desc: "Built-in or custom color theme for every panel, gauge, map cell and overlay. Press t anywhere to cycle themes. Built-ins include the animated rainbow theme — VERY COOL! Custom themes live in the themes folder as JSON files.",
 		hint: "← / → preview · t cycles anywhere"})
 	add(settingItem{kind: setAction, id: "theme_editor", label: "Custom theme editor", value: "Open",
 		desc: "Open the true-color theme editor: pick any hue and saturation on the color wheel, adjust brightness, or edit 8-bit RGB channels directly for any of the 16.7 million accent colors. Enter saves the theme as a JSON file in the themes folder and applies it immediately."})

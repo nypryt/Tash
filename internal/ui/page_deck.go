@@ -236,6 +236,8 @@ func (a *App) deckCardContent(id string, w int) (title, meta string, body []stri
 		return title, a.tashnetCardMeta(), a.tashnetCardBody(w)
 	case "docker":
 		return title, a.dockerCardMeta(), a.dockerCardBody(w)
+	case "pihole":
+		return title, a.piholeCardMeta(), a.piholeCardBody(w)
 	case "plugins":
 		return title, a.pluginsCardMeta(), a.pluginsCardBody(w)
 	case "quick":
@@ -257,6 +259,8 @@ func (a *App) cardIcon(id string) string {
 		u, ascii = "⇄", "~"
 	case "docker":
 		u, ascii = "▣", "[]"
+	case "pihole":
+		u, ascii = "⊘", "P"
 	case "plugins":
 		u, ascii = "✦", "+"
 	case "quick":
@@ -277,6 +281,8 @@ func deckCardTitle(id string) string {
 		return "Tashnet"
 	case "docker":
 		return "Docker"
+	case "pihole":
+		return "Pi-hole"
 	case "plugins":
 		return "Plugin Widgets"
 	case "quick":
@@ -880,6 +886,90 @@ func shortPorts(ports string) string {
 		first = first[:i]
 	}
 	return first
+}
+
+// Pi-hole card ---------------------------------------------------------------
+
+func (a *App) piholeCardMeta() string {
+	st := a.snap.PiHole
+	if st.URL == "" && strings.TrimSpace(a.cfg.PiHole.URL) == "" {
+		return "Not configured"
+	}
+	if !st.Reachable && !(a.demo && st.Configured) {
+		return "Unreachable"
+	}
+	if st.BlockingKnown {
+		if st.Blocking {
+			return "Blocking on"
+		}
+		return "Blocking off"
+	}
+	return "Connected"
+}
+
+func (a *App) piholeCardBody(w int) []string {
+	p := a.palette()
+	st := a.snap.PiHole
+	var b []string
+	url := strings.TrimSpace(st.URL)
+	if url == "" {
+		url = strings.TrimSpace(a.cfg.PiHole.URL)
+	}
+	if url == "" && !a.demo && !st.Configured {
+		b = append(b, a.styleWarn("Pi-hole is not configured."))
+		b = append(b, fg(p.Muted).Render("Open Settings and set the Pi-hole URL, password or v5 API token."))
+		return b
+	}
+	if !st.Reachable && !(a.demo && st.Configured) {
+		b = append(b, a.styleBad("Cannot reach Pi-hole."))
+		if url != "" {
+			b = append(b, fg(p.Muted).Render(a.trunc(a.txt(url), w)))
+		}
+		b = append(b, fg(p.Muted).Render("Showing the last known values; check Network and Settings."))
+		return b
+	}
+	blocking := "unknown"
+	status := "warn"
+	if st.BlockingKnown {
+		if st.Blocking {
+			blocking, status = "blocking on", "ok"
+		} else {
+			blocking, status = "blocking off", "err"
+		}
+	}
+	head := a.statusDot(status) + " " + boldFG(p.Text).Render(blocking)
+	right := fmt.Sprintf("%s queries", formatCount(st.QueryTotal))
+	b = append(b, alignLR(head, fg(p.Muted).Render(right), w))
+	pct := sanitizePercent(st.BlockedPercent)
+	b = append(b, alignLR(
+		boldFG(p.Primary).Render(fmt.Sprintf("%.1f%% blocked", pct)),
+		fg(p.Muted).Render(formatCount(st.Blocked)+" / "+formatCount(st.DomainsBlocked)+" domains"),
+		w,
+	))
+	b = append(b, a.gauge(pct, w, a.gaugeColor(pct)))
+	if len(st.TopDomains) > 0 {
+		b = append(b, fg(p.Muted).Render("Top queried"))
+		for i, d := range st.TopDomains {
+			if i >= 3 {
+				break
+			}
+			left := "  " + fg(p.Text).Render(a.trunc(a.txt(d.Name), maxInt(6, w-10)))
+			b = append(b, alignLR(left, fg(p.Muted).Render(formatCount(d.Count)), w))
+		}
+	}
+	if len(st.RecentQueries) > 0 {
+		q := st.RecentQueries[0]
+		qs := "warn"
+		switch strings.ToUpper(q.Status) {
+		case "BLOCKED":
+			qs = "err"
+		case "FORWARDED", "CACHE":
+			qs = "ok"
+		}
+		line := "  " + a.statusDot(qs) + " " + fg(p.Muted).Render(a.trunc(a.txt(q.Domain), maxInt(6, w-6)))
+		b = append(b, alignLR(line, fg(p.Faint).Render(a.trunc(q.Status, 9)), w))
+	}
+	return b
 }
 
 // Plugin widgets card --------------------------------------------------------
