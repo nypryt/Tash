@@ -417,6 +417,21 @@ type pingDoneMsg struct {
 	latency float64
 	err     error
 }
+type tashnetPingDoneMsg struct {
+	name    string
+	host    string
+	latency time.Duration
+	err     error
+}
+type sshDoneMsg struct {
+	name     string
+	command  string
+	stdout   string
+	stderr   string
+	exitCode int
+	duration int64
+	err      error
+}
 type pluginRunMsg struct {
 	id  string
 	res plugins.Result
@@ -606,6 +621,43 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		lines = append(lines, "")
 		lines = append(lines, plainStyled(msg.output)...)
+		a.openDetailStyled(title, lines, false)
+		return a, nil
+
+	case tashnetPingDoneMsg:
+		title := "Tashnet ping — " + msg.name
+		var lines []string
+		if msg.err != nil {
+			lines = append(lines, a.styleBad("Tashnet ping failed: "+msg.err.Error()))
+		} else {
+			lines = append(lines, a.styleGood(fmt.Sprintf("Tashnet agent at %s replied in %.1f ms", msg.host, float64(msg.latency.Microseconds())/1000.0)))
+		}
+		a.openDetailStyled(title, lines, false)
+		return a, nil
+
+	case sshDoneMsg:
+		title := "SSH — " + msg.name
+		var lines []string
+		if msg.err != nil {
+			lines = append(lines, a.styleBad("SSH failed: "+msg.err.Error()))
+		} else {
+			status := "ok"
+			if msg.exitCode != 0 {
+				status = fmt.Sprintf("exit code %d", msg.exitCode)
+			}
+			lines = append(lines, a.styleAccent("$ ")+msg.command)
+			lines = append(lines, fg(a.palette().Muted).Render(fmt.Sprintf("%s · %d ms", status, msg.duration)))
+		}
+		if strings.TrimSpace(msg.stdout) != "" {
+			lines = append(lines, "")
+			lines = append(lines, plainStyled(strings.TrimRight(msg.stdout, "\r\n"))...)
+		}
+		if strings.TrimSpace(msg.stderr) != "" {
+			lines = append(lines, "")
+			for _, l := range strings.Split(strings.TrimRight(msg.stderr, "\r\n"), "\n") {
+				lines = append(lines, a.styleWarn(l))
+			}
+		}
 		a.openDetailStyled(title, lines, false)
 		return a, nil
 
@@ -1449,6 +1501,39 @@ func (a *App) commitPrompt(action, value string) tea.Cmd {
 		return a.nasMkdir(value)
 	case action == "nas_upload":
 		return a.nasUpload(value)
+	case strings.HasPrefix(action, "tashnet_ping:"):
+		parts := strings.Split(strings.TrimPrefix(action, "tashnet_ping:"), "|")
+		if len(parts) != 3 {
+			return nil
+		}
+		ip, port, name := parts[0], parts[1], parts[2]
+		cfg := a.cfg
+		ctx := a.ctx
+		p, _ := atoi(port)
+		return tea.Batch(a.setToast("Pinging "+name+" over Tashnet…"), func() tea.Msg {
+			lat, err := tashnet.PingAgent(ctx, ip, p, cfg.Tashnet.Key, 5*time.Second)
+			return tashnetPingDoneMsg{name: name, host: fmt.Sprintf("%s:%d", ip, p), latency: lat, err: err}
+		})
+	case strings.HasPrefix(action, "tashnet_ssh:"):
+		parts := strings.Split(strings.TrimPrefix(action, "tashnet_ssh:"), "|")
+		if len(parts) != 3 {
+			return nil
+		}
+		ip, port, name := parts[0], parts[1], parts[2]
+		command := strings.TrimSpace(value)
+		if command == "" {
+			return a.setToast("No command given — nothing run")
+		}
+		cfg := a.cfg
+		ctx := a.ctx
+		p, _ := atoi(port)
+		return tea.Batch(a.setToast("Running on "+name+"…"), func() tea.Msg {
+			resp, err := tashnet.SSH(ctx, ip, p, cfg.Tashnet.Key, tashnet.SSHRequest{Command: command}, 40*time.Second)
+			if err != nil {
+				return sshDoneMsg{name: name, command: command, err: err}
+			}
+			return sshDoneMsg{name: name, command: command, stdout: resp.Stdout, stderr: resp.Stderr, exitCode: resp.ExitCode, duration: resp.Duration}
+		})
 	case strings.HasPrefix(action, "send_msg:"):
 		parts := strings.Split(strings.TrimPrefix(action, "send_msg:"), "|")
 		if len(parts) != 3 {

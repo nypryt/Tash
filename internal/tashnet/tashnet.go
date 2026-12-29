@@ -185,6 +185,7 @@ func Discover(ctx context.Context, cfg config.Config, ts tailscale.Status) []Pee
 			NetworkID:   h.NetworkID,
 			SameNetwork: h.NetworkID == localID,
 			LatencyMS:   o.latency.Milliseconds(),
+			SSH:         h.SSH && h.NetworkID == localID,
 		}
 		if p.Port <= 0 {
 			p.Port = port

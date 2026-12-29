@@ -286,6 +286,10 @@ func (a *App) settingItems() []settingItem {
 		desc: portDesc, hint: "enter change 1024–65535"})
 	add(settingItem{kind: setToggle, id: "tashnet_discover", label: "Auto-discover peers", value: boolLabel(c.Tashnet.AutoDiscover), status: boolStatus(c.Tashnet.AutoDiscover),
 		desc: "Listen for and probe Tashnet agents on the tailnet during refresh. When off, peers are not discovered automatically."})
+	add(settingItem{kind: setToggle, id: "tashnet_location", label: "Share location", value: boolLabel(!c.Tashnet.HideLocation), status: boolStatus(!c.Tashnet.HideLocation),
+		desc: "Share this device's saved location with Tashnet peers. Turn off to keep the location private; peers will show it as hidden."})
+	add(settingItem{kind: setToggle, id: "tashnet_ssh", label: "Allow SSH from peers", value: boolLabel(c.Tashnet.AllowSSH), status: boolStatus(c.Tashnet.AllowSSH),
+		desc: "Opt in to letting same-network Tashnet peers run shell commands on this device over the encrypted tailnet. Off by default; turning it on restarts the local agent."})
 	agentVal, agentSt := "stopped", "warn"
 	if a.demo {
 		if a.snap.Tashnet.AgentRunning {
@@ -648,6 +652,19 @@ func (a *App) toggleSetting(id string) tea.Cmd {
 	case "tashnet_discover":
 		c.Tashnet.AutoDiscover = !c.Tashnet.AutoDiscover
 		toast = "Peer auto-discovery " + boolLabel(c.Tashnet.AutoDiscover)
+		refresh = true
+		restartAgent = true
+	case "tashnet_location":
+		c.Tashnet.HideLocation = !c.Tashnet.HideLocation
+		toast = "Location sharing " + boolLabel(!c.Tashnet.HideLocation)
+		refresh = true
+		restartAgent = true
+	case "tashnet_ssh":
+		c.Tashnet.AllowSSH = !c.Tashnet.AllowSSH
+		toast = "Tashnet SSH " + boolLabel(c.Tashnet.AllowSSH)
+		if c.Tashnet.AllowSSH {
+			toast += " — same-network peers can run commands"
+		}
 		refresh = true
 		restartAgent = true
 	case "plugins_auto":

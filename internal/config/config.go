@@ -270,6 +270,12 @@ type Tashnet struct {
 	AgentID      string `json:"agent_id"`
 	Name         string `json:"name"`
 	Inbox        string `json:"inbox,omitempty"`
+	// HideLocation stops this device from sharing its location with Tashnet
+	// peers. Location sharing is on by default.
+	HideLocation bool `json:"hide_location,omitempty"`
+	// AllowSSH opts in to remote command execution from same-network Tashnet
+	// peers. Off by default so devices must explicitly allow SSH access.
+	AllowSSH bool `json:"allow_ssh,omitempty"`
 }
 
 // NAS configures the Tashnet shared storage space. QuotaBytes is the total

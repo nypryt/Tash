@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -289,11 +290,14 @@ func (c *Controller) routes(cfg config.Config) http.Handler {
 			OS:        runtime.GOOS,
 			Arch:      platform.ArchLabel(),
 			Port:      cfg.Tashnet.Port,
+			SSH:       cfg.Tashnet.AllowSSH,
 			Time:      time.Now().UTC(),
 		}
-		if loc, ok := cfg.FindLocation(hostname, cfg.Tashnet.Name); ok {
-			l := loc
-			h.Location = &l
+		if !cfg.Tashnet.HideLocation {
+			if loc, ok := cfg.FindLocation(hostname, cfg.Tashnet.Name); ok {
+				l := loc
+				h.Location = &l
+			}
 		}
 		return h
 	}
@@ -333,6 +337,66 @@ func (c *Controller) routes(cfg config.Config) http.Handler {
 			MemPercent: info.MemPercent,
 			MemUsed:    info.MemUsed,
 			MemTotal:   info.MemTotal,
+		})
+	})
+
+	mux.HandleFunc("/v1/ping", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, http.MethodGet)
+			return
+		}
+		if !authorized(r, token) {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		writeJSON(w, http.StatusOK, PingResponse{Time: time.Now().UTC()})
+	})
+
+	mux.HandleFunc("/v1/ssh", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w, http.MethodPost)
+			return
+		}
+		if !authorized(r, token) {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		if !cfg.Tashnet.AllowSSH {
+			writeError(w, http.StatusForbidden, "SSH access is disabled on this device")
+			return
+		}
+		clearDeadline := touchReadDeadline(w, agentBodyIdleTimeout)
+		defer clearDeadline()
+		body := withDeadlineBody(w, r, agentBodyIdleTimeout)
+		defer body.Close()
+		var req SSHRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, body, 64<<10)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+		command := strings.TrimSpace(req.Command)
+		if command == "" {
+			writeError(w, http.StatusBadRequest, "command is empty")
+			return
+		}
+		if len(command) > 8192 {
+			writeError(w, http.StatusBadRequest, "command is too long")
+			return
+		}
+		timeout := req.Timeout
+		if timeout <= 0 {
+			timeout = 30
+		}
+		if timeout > 120 {
+			timeout = 120
+		}
+		start := time.Now()
+		out, errOut, code := runRemoteCommand(r.Context(), command, time.Duration(timeout)*time.Second)
+		writeJSON(w, http.StatusOK, SSHResponse{
+			Stdout:   out,
+			Stderr:   errOut,
+			ExitCode: code,
+			Duration: time.Since(start).Milliseconds(),
 		})
 	})
 
@@ -439,6 +503,81 @@ func (c *Controller) routes(cfg config.Config) http.Handler {
 	mux.HandleFunc("/v1/nas/", c.handleNAS(cfg, token))
 
 	return mux
+}
+
+// maxSSHOutput caps each captured stream from a remote command. Output beyond
+// the cap is discarded so a chatty command cannot exhaust memory.
+const maxSSHOutput = 64 << 10
+
+type cappedBuffer struct {
+	buf []byte
+	max int
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if room := c.max - len(c.buf); room > 0 {
+		if len(p) > room {
+			c.buf = append(c.buf, p[:room]...)
+			if len(c.buf) >= c.max {
+				c.buf = append(c.buf, []byte("\n… output truncated")...)
+			}
+		} else {
+			c.buf = append(c.buf, p...)
+		}
+	}
+	return len(p), nil
+}
+
+func (c *cappedBuffer) String() string { return string(c.buf) }
+
+// runRemoteCommand executes a shell command for an authenticated, opted-in
+// Tashnet peer. It never inherits stdin and always returns within timeout.
+func runRemoteCommand(parent context.Context, command string, timeout time.Duration) (string, string, int) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		shell := os.Getenv("COMSPEC")
+		if shell == "" {
+			shell = "cmd.exe"
+		}
+		cmd = exec.CommandContext(ctx, shell, "/C", command)
+	} else {
+		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", command)
+	}
+	stdout := &cappedBuffer{max: maxSSHOutput}
+	stderr := &cappedBuffer{max: maxSSHOutput}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	cmd.Stdin = nil
+	configureCommand(cmd)
+	if err := cmd.Start(); err != nil {
+		return "", err.Error(), 127
+	}
+	err := cmd.Wait()
+	code := 0
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			code = ee.ExitCode()
+		} else {
+			code = 1
+			if stderr.String() == "" {
+				stderr = &cappedBuffer{buf: []byte(err.Error()), max: maxSSHOutput}
+			}
+		}
+	}
+	if ctx.Err() == context.DeadlineExceeded {
+		code = 124
+		if stderr.String() == "" {
+			stderr = &cappedBuffer{buf: []byte("command timed out"), max: maxSSHOutput}
+		}
+	}
+	return stdout.String(), stderr.String(), code
+}
+
+func configureCommand(cmd *exec.Cmd) {
+	cmd.WaitDelay = 2 * time.Second
 }
 
 // createInboxFile atomically allocates a unique inbox file and returns the

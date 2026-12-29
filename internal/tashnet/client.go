@@ -184,6 +184,44 @@ func FetchStats(ctx context.Context, ip string, port int, key string, timeout ti
 	return &st, nil
 }
 
+// PingAgent sends an authenticated ping to a peer agent and returns the
+// round-trip latency.
+func PingAgent(ctx context.Context, ip string, port int, key string, timeout time.Duration) (time.Duration, error) {
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	start := time.Now()
+	_, _, err := doJSON(ctx, http.MethodGet, ip, port, key, "/v1/ping", nil, 800*time.Millisecond, timeout)
+	latency := time.Since(start)
+	if err != nil {
+		return latency, err
+	}
+	return latency, nil
+}
+
+// SSH runs a shell command on a peer agent that has opted in to SSH access.
+func SSH(ctx context.Context, ip string, port int, key string, req SSHRequest, timeout time.Duration) (*SSHResponse, error) {
+	if timeout <= 0 {
+		timeout = 35 * time.Second
+	}
+	maxSecs := int(timeout / time.Second)
+	if maxSecs < 1 {
+		maxSecs = 1
+	}
+	if req.Timeout <= 0 || req.Timeout > maxSecs {
+		req.Timeout = maxSecs
+	}
+	_, data, err := doJSONLimit(ctx, http.MethodPost, ip, port, key, "/v1/ssh", req, 800*time.Millisecond, timeout+5*time.Second, 256<<10)
+	if err != nil {
+		return nil, err
+	}
+	var resp SSHResponse
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
 // FetchMessages returns a peer agent's recent message feed.
 func FetchMessages(ctx context.Context, ip string, port int, key string, timeout time.Duration) ([]Message, error) {
 	if timeout <= 0 {

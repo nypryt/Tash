@@ -178,6 +178,47 @@ func (a *App) updateNetwork(msg tea.KeyMsg) tea.Cmd {
 		action := fmt.Sprintf("send_file:%s|%d|%s", e.peer.IP, port, e.peer.Name)
 		a.openPrompt("Send file to "+e.peer.Name, "Local path of the file to send. It is uploaded to that device's Tashnet inbox (data folder) over the encrypted tailnet.", "", action)
 		return nil
+	case "l":
+		e, ok := a.selectedNetEntry()
+		if !ok {
+			return a.setToast("No device selected")
+		}
+		if e.peer == nil {
+			return a.setToast("No Tashnet agent found on " + e.dev.Host)
+		}
+		if !e.peer.SameNetwork {
+			return a.setToast(e.peer.Name + " uses a different Tashnet network key")
+		}
+		if a.demo {
+			return a.setToast("Demo mode — Tashnet ping is simulated for " + e.peer.Name)
+		}
+		port := e.peer.Port
+		if port <= 0 {
+			port = a.cfg.Tashnet.Port
+		}
+		action := fmt.Sprintf("tashnet_ping:%s|%d|%s", e.peer.IP, port, e.peer.Name)
+		return a.commitPrompt(action, "")
+	case "x":
+		e, ok := a.selectedNetEntry()
+		if !ok {
+			return a.setToast("No device selected")
+		}
+		if e.peer == nil {
+			return a.setToast("No Tashnet agent found on " + e.dev.Host)
+		}
+		if !e.peer.SameNetwork {
+			return a.setToast(e.peer.Name + " uses a different Tashnet network key")
+		}
+		if !e.peer.SSH {
+			return a.setToast(e.peer.Name + " does not allow SSH — enable “Allow SSH from peers” in its Settings → Tashnet")
+		}
+		port := e.peer.Port
+		if port <= 0 {
+			port = a.cfg.Tashnet.Port
+		}
+		action := fmt.Sprintf("tashnet_ssh:%s|%d|%s", e.peer.IP, port, e.peer.Name)
+		a.openPrompt("SSH to "+e.peer.Name, "Command to run on that device. It runs through the system shell over the encrypted tailnet.", "", action)
+		return nil
 	}
 	return nil
 }
@@ -287,10 +328,17 @@ func (a *App) openNetworkDetail(e netEntry) {
 		}
 		if loc := pr.Location; loc != nil && loc.Valid() && !loc.Zero() {
 			addKV("Agent loc.", fmt.Sprintf("%.2f, %.2f %s", loc.Lat, loc.Lon, loc.City))
+		} else if pr.SameNetwork {
+			addKV("Agent loc.", "hidden by that device")
+		}
+		if pr.SSH {
+			addKV("SSH", "allowed from same-network peers")
+		} else {
+			addKV("SSH", "disabled (opt-in on that device)")
 		}
 	}
 	if e.dev.Online && !e.self {
-		lines = append(lines, "", fg(p.Muted).Render("Press esc to close. From Network, press p to ping, s to message or f to send a file."))
+		lines = append(lines, "", fg(p.Muted).Render("Press esc to close. From Network, press p to ping, l for Tashnet ping, x to SSH, s to message or f to send a file."))
 	}
 	a.openDetail(title, lines)
 }
@@ -589,7 +637,7 @@ func (a *App) networkTailscalePanel(w, totalH int) []string {
 	// When everything fits, leave one row at the bottom for a small tip.
 	tip := ""
 	if listSpace > len(entries)+1 {
-		tip = fg(p.Faint).Render(a.trunc(a.txt("p ping · enter details · s message a Tash peer · f send file"), inner))
+		tip = fg(p.Faint).Render(a.trunc(a.txt("p ping · l Tashnet ping · x SSH · enter details · s message · f send file"), inner))
 		listSpace--
 	}
 	cursor := clampInt(a.netCursor, 0, len(entries)-1)

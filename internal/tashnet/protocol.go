@@ -20,7 +20,9 @@ type Hello struct {
 	Arch      string        `json:"arch"`
 	Port      int           `json:"port"`
 	Location  *geo.Location `json:"location,omitempty"`
-	Time      time.Time     `json:"time"`
+	// SSH reports whether this agent accepts authenticated remote commands.
+	SSH  bool      `json:"ssh,omitempty"`
+	Time time.Time `json:"time"`
 }
 
 // Stats is the authenticated response from /v1/stats.
@@ -55,6 +57,11 @@ type FileResponse struct {
 	Bytes int64  `json:"bytes"`
 }
 
+// PingResponse is returned by GET /v1/ping.
+type PingResponse struct {
+	Time time.Time `json:"time"`
+}
+
 type ErrorResponse struct {
 	Error string `json:"error"`
 }
@@ -73,6 +80,22 @@ type Peer struct {
 	SameNetwork bool          `json:"same_network"`
 	LatencyMS   int64         `json:"latency_ms"`
 	Location    *geo.Location `json:"location,omitempty"`
+	SSH         bool          `json:"ssh,omitempty"`
+}
+
+// SSHRequest is the body of POST /v1/ssh. Command is run through the host
+// shell on the peer when that peer has explicitly enabled SSH access.
+type SSHRequest struct {
+	Command string `json:"command"`
+	Timeout int    `json:"timeout,omitempty"`
+}
+
+// SSHResponse is returned by POST /v1/ssh.
+type SSHResponse struct {
+	Stdout   string `json:"stdout"`
+	Stderr   string `json:"stderr"`
+	ExitCode int    `json:"exit_code"`
+	Duration int64  `json:"duration_ms"`
 }
 
 // Status is Tashnet's contribution to the dashboard snapshot.

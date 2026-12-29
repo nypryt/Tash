@@ -26,10 +26,11 @@ Commands:
   key [--new] [--show] [--json] Show the network ID, or generate a new key
   webcode                      Print your login code for the website
   websync                      Upload this dashboard to your website account
-  ping <host>                  Tailscale ping a device
+  ping <host>                  Tailscale ping a device (--tashnet pings an agent)
   stats <ip>                   Fetch CPU/memory stats from a peer agent
   message <ip> <text...>       Send a message to a peer
   file <ip> <path>             Send a file to a peer's inbox
+  ssh <ip> <command...>        Run a command on a peer that allows SSH
   agent [--ip ADDR]            Run the Tashnet agent in the foreground
 
 Run "tash net <command> --help" for command flags.
@@ -60,6 +61,8 @@ func cmdNet(args []string) int {
 		return netMessage(args[1:])
 	case "file", "sendfile":
 		return netFile(args[1:])
+	case "ssh", "exec":
+		return netSSH(args[1:])
 	case "agent", "serve":
 		return netAgent(args[1:])
 	}
@@ -246,10 +249,14 @@ func netPing(args []string) int {
 	fs := flag.NewFlagSet("tash net ping", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "Usage: tash net ping <host-or-ip> [--timeout SECONDS]")
-		fmt.Fprintln(os.Stderr, "\nSend a Tailscale ping to a tailnet device.")
+		fmt.Fprintln(os.Stderr, "Usage: tash net ping <host-or-ip> [--tashnet] [--port N] [--timeout SECONDS] [--config PATH]")
+		fmt.Fprintln(os.Stderr, "\nSend a Tailscale ping to a tailnet device. With --tashnet, send an")
+		fmt.Fprintln(os.Stderr, "authenticated ping to a peer's Tashnet agent instead and report its round-trip latency.")
 	}
 	cfgPath := fs.String("config", "", "config file to use")
+	port := fs.Int("port", 0, "peer agent port (default: config port)")
+	useTashnet := fs.Bool("tashnet", false, "ping the Tashnet agent on the device instead of Tailscale")
+	asJSON := fs.Bool("json", false, "emit JSON")
 	timeoutSec := fs.Int("timeout", 0, "timeout in seconds (default: config ping timeout)")
 	if err := parseFlags(fs, args); err != nil {
 		return flagExit(err)
@@ -268,6 +275,25 @@ func netPing(args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(sec+2)*time.Second)
 	defer cancel()
+	if *useTashnet {
+		key, _, err := requireKey(*cfgPath, false)
+		if err != nil {
+			return netFail("%v", err)
+		}
+		p := *port
+		if p <= 0 {
+			p = cfg.Tashnet.Port
+		}
+		lat, perr := tashnet.PingAgent(ctx, fs.Arg(0), p, key, time.Duration(sec)*time.Second)
+		if perr != nil {
+			return netFail("Tashnet ping %s: %v", fs.Arg(0), perr)
+		}
+		if *asJSON {
+			return printJSON(map[string]any{"host": fs.Arg(0), "port": p, "latency_ms": float64(lat.Microseconds()) / 1000.0})
+		}
+		fmt.Printf("%s:%d Tashnet agent replied in %.1f ms\n", fs.Arg(0), p, float64(lat.Microseconds())/1000.0)
+		return 0
+	}
 	out, ms, perr := tailscale.Ping(ctx, fs.Arg(0), time.Duration(sec)*time.Second)
 	if perr != nil {
 		return netFail("ping %s: %v", fs.Arg(0), perr)
@@ -276,6 +302,67 @@ func netPing(args []string) int {
 		fmt.Println(strings.TrimSpace(out))
 	} else {
 		fmt.Printf("%s replied in %.1f ms\n", fs.Arg(0), ms)
+	}
+	return 0
+}
+
+func netSSH(args []string) int {
+	fs := flag.NewFlagSet("tash net ssh", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "Usage: tash net ssh <ip> <command...> [--port N] [--timeout SECONDS] [--json] [--config PATH]")
+		fmt.Fprintln(os.Stderr, "\nRun a shell command on a same-network Tashnet peer that has opted in to")
+		fmt.Fprintln(os.Stderr, "SSH access (Settings → Tashnet → Allow SSH from peers).")
+	}
+	cfgPath := fs.String("config", "", "config file to use")
+	port := fs.Int("port", 0, "peer agent port (default: config port)")
+	timeoutSec := fs.Int("timeout", 30, "remote command timeout in seconds")
+	asJSON := fs.Bool("json", false, "emit JSON")
+	if err := parseFlags(fs, args); err != nil {
+		return flagExit(err)
+	}
+	if fs.NArg() < 2 {
+		fmt.Fprintln(os.Stderr, "tash net ssh: usage: tash net ssh <ip> <command...>")
+		return 2
+	}
+	key, _, err := requireKey(*cfgPath, false)
+	if err != nil {
+		return netFail("%v", err)
+	}
+	cfg, _, _ := loadConfig(*cfgPath, false)
+	p := *port
+	if p <= 0 {
+		p = cfg.Tashnet.Port
+	}
+	command := strings.Join(fs.Args()[1:], " ")
+	to := *timeoutSec
+	if to <= 0 {
+		to = 30
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(to+5)*time.Second)
+	defer cancel()
+	resp, err := tashnet.SSH(ctx, fs.Arg(0), p, key, tashnet.SSHRequest{Command: command, Timeout: to}, time.Duration(to+5)*time.Second)
+	if err != nil {
+		return netFail("ssh %s: %v", fs.Arg(0), err)
+	}
+	if *asJSON {
+		_ = printJSON(resp)
+	} else {
+		if resp.Stdout != "" {
+			fmt.Print(resp.Stdout)
+			if !strings.HasSuffix(resp.Stdout, "\n") {
+				fmt.Println()
+			}
+		}
+		if resp.Stderr != "" {
+			fmt.Fprint(os.Stderr, resp.Stderr)
+			if !strings.HasSuffix(resp.Stderr, "\n") {
+				fmt.Fprintln(os.Stderr)
+			}
+		}
+	}
+	if resp.ExitCode != 0 {
+		return resp.ExitCode
 	}
 	return 0
 }
