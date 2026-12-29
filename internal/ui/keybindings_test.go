@@ -144,7 +144,7 @@ func TestPageScopedBindingsOverridePageNavigation(t *testing.T) {
 	a := keyTestApp(t, func(c *config.Config) {
 		c.Keymap = map[string]string{
 			"catalog_search": "up",
-			"pihole_toggle":  "up",
+			"pihole_toggle":  "down",
 		}
 	})
 	a.active = PageCatalog
@@ -160,9 +160,9 @@ func TestPageScopedBindingsOverridePageNavigation(t *testing.T) {
 
 	a.active = PagePiHole
 	before := a.snap.PiHole.Blocking
-	pressKey(a, tea.KeyMsg{Type: tea.KeyUp})
+	pressKey(a, tea.KeyMsg{Type: tea.KeyDown})
 	if a.snap.PiHole.Blocking == before {
-		t.Error("pihole up binding did not toggle blocking in demo mode")
+		t.Error("pihole down binding did not toggle blocking in demo mode")
 	}
 
 	// On a page without that action's scope, the same key navigates as usual.
