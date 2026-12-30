@@ -196,9 +196,22 @@ func (a *App) visibleDeckCards() []string {
 			pluginCount++
 		}
 	}
+	addCard := func(id string) {
+		for _, existing := range out {
+			if existing == id {
+				return
+			}
+		}
+		out = append(out, id)
+	}
 	for _, id := range a.cfg.Deck.Order {
 		if !a.cfg.CardEnabled(id) {
 			continue
+		}
+		if pid, cid, ok := parseExtensionCardID(id); ok {
+			if card, found := a.extensionCard(extensionCardID(pid, cid)); !found || !card.Enabled {
+				continue
+			}
 		}
 		if a.cfg.AutoHideUnused {
 			switch id {
@@ -220,14 +233,26 @@ func (a *App) visibleDeckCards() []string {
 				}
 			}
 		}
-		out = append(out, id)
+		addCard(id)
+	}
+	// Deck cards declared by enabled plugins are appended automatically.
+	for _, card := range a.pluginExtensions().Cards {
+		if !card.Enabled {
+			continue
+		}
+		addCard(extensionCardID(card.PluginID, card.ID))
 	}
 	return out
 }
 
 func (a *App) deckCardContent(id string, w int) (title, meta string, body []string) {
+	if _, _, ok := parseExtensionCardID(id); ok {
+		return a.pluginCardContent(id, w)
+	}
 	title = a.cardIcon(id) + " " + deckCardTitle(id)
 	switch id {
+	case "status":
+		return title, a.statusCardMeta(), a.statusCardBody(w)
 	case "system":
 		return title, a.systemCardMeta(), a.systemCardBody(w)
 	case "tailscale":
@@ -249,8 +274,13 @@ func (a *App) deckCardContent(id string, w int) (title, meta string, body []stri
 }
 
 func (a *App) cardIcon(id string) string {
+	if _, _, ok := parseExtensionCardID(id); ok {
+		return a.sym("◆", "*")
+	}
 	var u, ascii string
 	switch id {
+	case "status":
+		u, ascii = "◉", "@"
 	case "system":
 		u, ascii = "▤", "#"
 	case "tailscale":
@@ -271,8 +301,20 @@ func (a *App) cardIcon(id string) string {
 	return a.sym(u, ascii)
 }
 
+func (a *App) deckCardTitleFor(id string) string {
+	if _, _, ok := parseExtensionCardID(id); ok {
+		if card, found := a.extensionCard(id); found {
+			return card.Title
+		}
+		return "Plugin card"
+	}
+	return deckCardTitle(id)
+}
+
 func deckCardTitle(id string) string {
 	switch id {
+	case "status":
+		return "Status"
 	case "system":
 		return "System"
 	case "tailscale":
@@ -310,6 +352,237 @@ func ansiPad(s string, w int) string {
 		return ""
 	}
 	return padRight(truncASCII(s, w, true), w)
+}
+
+// Status card ----------------------------------------------------------------
+
+// statusService describes one service or listening port shown on the Status
+// card and the Status / Alerts detail overlay.
+type statusService struct {
+	Name   string
+	Addr   string
+	Status string // "ok", "warn", "err", "muted"
+	Detail string
+}
+
+func (a *App) statusServices() []statusService {
+	var out []statusService
+	cfg := a.cfg
+	snap := a.snap
+	if snap.Tailscale.Installed {
+		st, detail := "ok", snap.Tailscale.StateLabel()
+		if !snap.Tailscale.Running {
+			st, detail = "err", "not running"
+		}
+		addr := ""
+		if snap.Tailscale.Self != nil {
+			for _, ip := range snap.Tailscale.Self.IPs {
+				if ip != "" && !strings.Contains(ip, ":") {
+					addr = ip
+					break
+				}
+			}
+		}
+		out = append(out, statusService{Name: "Tailscale", Addr: addr, Status: st, Detail: detail})
+	}
+	if snap.Docker.Installed {
+		st, detail := "ok", fmt.Sprintf("%d running", snap.Docker.RunningCount())
+		if !snap.Docker.Daemon {
+			st, detail = "err", "daemon not running"
+		}
+		out = append(out, statusService{Name: "Docker", Status: st, Detail: detail})
+	}
+	if snap.PiHole.Configured {
+		st, detail := "ok", "reachable"
+		if !snap.PiHole.Reachable {
+			st, detail = "warn", "unreachable"
+		}
+		out = append(out, statusService{Name: "Pi-hole", Addr: snap.PiHole.URL, Status: st, Detail: detail})
+	}
+	if cfg.Modules.Tashnet && (snap.Tashnet.KeySet || cfg.HasTashnetKey()) {
+		st, detail := "ok", "agent running"
+		if !snap.Tashnet.AgentRunning {
+			st, detail = "warn", "agent stopped"
+		}
+		port := snap.Tashnet.Port
+		if port <= 0 {
+			port = cfg.Tashnet.Port
+		}
+		out = append(out, statusService{Name: "Tashnet", Addr: fmt.Sprintf(":%d", port), Status: st, Detail: detail})
+	}
+	if cfg.NAS.Enabled {
+		st, detail := "ok", "shared"
+		if !cfg.NAS.Enabled {
+			st, detail = "muted", "disabled"
+		}
+		out = append(out, statusService{Name: "NAS", Addr: fmt.Sprintf(":%d", cfg.Tashnet.Port), Status: st, Detail: detail})
+	}
+	if cfg.WebTerm.Enabled {
+		port := cfg.WebTerm.Port
+		if port <= 0 {
+			port = config.DefaultWebTermPort
+		}
+		st := "ok"
+		if a.snap.Tashnet.Err != "" {
+			st = "warn"
+		}
+		out = append(out, statusService{Name: "Web terminal", Addr: fmt.Sprintf(":%d", port), Status: st, Detail: "browser terminal"})
+	}
+	// Other listening sockets, with process names when available.
+	known := map[int]bool{}
+	if cfg.Tashnet.Port > 0 {
+		known[cfg.Tashnet.Port] = true
+	}
+	if cfg.WebTerm.Enabled && cfg.WebTerm.Port > 0 {
+		known[cfg.WebTerm.Port] = true
+	}
+	for _, p := range snap.Sys.Listening {
+		if known[p.Port] {
+			continue
+		}
+		known[p.Port] = true
+		label := p.Process
+		if label == "" {
+			label = "listening"
+		}
+		proto := strings.ToLower(p.Proto)
+		if proto == "" {
+			proto = "tcp"
+		}
+		out = append(out, statusService{
+			Name: label, Addr: fmt.Sprintf(":%d/%s", p.Port, proto), Status: "ok", Detail: "listening",
+		})
+	}
+	return out
+}
+
+func (a *App) statusIPs() []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(ip string) {
+		ip = strings.TrimSpace(ip)
+		if ip == "" || seen[ip] || strings.Contains(ip, ":") {
+			return
+		}
+		seen[ip] = true
+		out = append(out, ip)
+	}
+	if a.snap.Tailscale.Self != nil {
+		for _, ip := range a.snap.Tailscale.Self.IPs {
+			add(ip)
+		}
+	}
+	for _, ip := range a.snap.Sys.LocalIPs {
+		add(ip)
+	}
+	return out
+}
+
+func (a *App) statusCardMeta() string {
+	services := a.statusServices()
+	devices := a.snap.Tailscale.DeviceCount() + a.snap.Tashnet.SameNetworkPeers()
+	parts := []string{plural(len(services), "service", "services")}
+	if devices > 0 {
+		parts = append(parts, plural(devices, "device", "devices"))
+	}
+	if n := len(a.snap.Alerts); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s", n, plural(n, "alert", "alerts")))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (a *App) statusCardBody(w int) []string {
+	p := a.palette()
+	var b []string
+	if alerts := a.snap.Alerts; len(alerts) > 0 {
+		for i, al := range alerts {
+			if i >= 3 {
+				break
+			}
+			col := "warn"
+			if al.Severity == "err" {
+				col = "err"
+			}
+			left := a.statusDot(col) + " " + boldFG(a.statusColor(col)).Render(a.trunc(al.Title, maxInt(4, w-4)))
+			b = append(b, left)
+			if al.Detail != "" && w >= 24 {
+				b = append(b, "  "+fg(p.Muted).Render(a.trunc(a.txt(al.Detail), maxInt(4, w-2))))
+			}
+		}
+		if len(alerts) > 3 {
+			b = append(b, fg(p.Faint).Render(fmt.Sprintf("+ %d more alerts — press !", len(alerts)-3)))
+		}
+		b = append(b, "")
+	}
+	// IP addresses.
+	ips := a.statusIPs()
+	if len(ips) > 0 {
+		label := boldFG(p.Accent).Render("IPs")
+		b = append(b, alignLR(label, fg(p.Muted).Render(fmt.Sprintf("%d", len(ips))), w))
+		line := ""
+		shown := 0
+		for _, ip := range ips {
+			if shown >= 4 {
+				break
+			}
+			if line != "" && ansi.StringWidth(line)+1+len(ip) > maxInt(6, w-2) {
+				b = append(b, "  "+fg(p.Text).Render(line))
+				line = ""
+			}
+			if line != "" {
+				line += " "
+			}
+			line += ip
+			shown++
+		}
+		if line != "" {
+			b = append(b, "  "+fg(p.Text).Render(line))
+		}
+	}
+	// Services and ports.
+	services := a.statusServices()
+	if len(services) > 0 {
+		b = append(b, boldFG(p.Accent).Render("Services & ports"))
+		limit := 5
+		if len(b)+limit > 16 {
+			limit = maxInt(1, 15-len(b))
+		}
+		for i, svc := range services {
+			if i >= limit {
+				if extra := len(services) - limit; extra > 0 {
+					b = append(b, fg(p.Faint).Render(fmt.Sprintf("+ %d more — press ! for status", extra)))
+				}
+				break
+			}
+			left := "  " + a.statusDot(svc.Status) + " " + fg(p.Text).Render(a.trunc(svc.Name, maxInt(4, w-14)))
+			right := svc.Addr
+			if right == "" {
+				right = svc.Detail
+			}
+			b = append(b, alignLR(left, fg(p.Muted).Render(a.trunc(right, maxInt(4, w/2))), w))
+		}
+	}
+	// Devices summary.
+	var dev []string
+	if ts := a.snap.Tailscale; ts.Installed && (ts.Self != nil || len(ts.Devices) > 0) {
+		dev = append(dev, fmt.Sprintf("Tailscale %d/%d online", ts.OnlineCount(), ts.DeviceCount()))
+	}
+	if tn := a.snap.Tashnet; tn.KeySet || tn.AgentRunning {
+		dev = append(dev, fmt.Sprintf("Tashnet %d %s", tn.SameNetworkPeers(), plural(tn.SameNetworkPeers(), "peer", "peers")))
+	}
+	if d := a.snap.Docker; d.Installed && len(d.Containers) > 0 {
+		dev = append(dev, fmt.Sprintf("Docker %d/%d up", d.RunningCount(), len(d.Containers)))
+	}
+	if len(dev) > 0 {
+		b = append(b, boldFG(p.Accent).Render("Devices"))
+		for _, l := range dev {
+			b = append(b, "  "+fg(p.Muted).Render(a.trunc(l, maxInt(4, w-2))))
+		}
+	}
+	if len(b) == 0 {
+		b = append(b, a.styleMuted(a.trunc("No services or network interfaces detected yet.", w)))
+	}
+	return b
 }
 
 // System card ----------------------------------------------------------------
@@ -1085,6 +1358,17 @@ func (a *App) deckEvents() []deckEvent {
 	}
 	for _, w := range a.snap.Warnings {
 		events = append(events, deckEvent{status: "warn", text: w})
+	}
+	for _, al := range a.snap.Alerts {
+		st := "warn"
+		if al.Severity == "err" {
+			st = "err"
+		}
+		text := al.Title
+		if al.Detail != "" {
+			text += ": " + al.Detail
+		}
+		events = append(events, deckEvent{at: al.At, status: st, text: text})
 	}
 	// Events without a timestamp inherit the refresh time; stagger them a
 	// little so ordering is deterministic.

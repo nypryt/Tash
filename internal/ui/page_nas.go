@@ -300,6 +300,11 @@ func (a *App) updateNAS(msg tea.KeyMsg) tea.Cmd {
 		if e.Dir {
 			return a.nasEnterDir(e.Path)
 		}
+		// Enter on a file opens/previews it (text in Tash, photos and videos in
+		// the desktop viewer/player). The download action saves a local copy.
+		if kind := nasFileKind(e.Name); kind == "text" || kind == "video" || kind == "image" || kind == "gif" || kind == "audio" || kind == "other" {
+			return a.previewNASSelected()
+		}
 		return a.nasDownload(e)
 	case "left", "h", "backspace":
 		if a.nasDir == "/" || a.nasDir == "" {
@@ -310,7 +315,7 @@ func (a *App) updateNAS(msg tea.KeyMsg) tea.Cmd {
 		}
 		return a.nasEnterDir(nasParent(a.nasDir))
 	}
-	for _, id := range []string{"nas_quota", "nas_upload", "nas_newdir", "nas_delete", "nas_open", "nas_device", "nas_toggle"} {
+	for _, id := range []string{"nas_quota", "nas_upload", "nas_newdir", "nas_delete", "nas_open", "nas_download", "nas_device", "nas_toggle", "nas_backup", "nas_verify", "nas_website"} {
 		if keyMatches(a.cfg.Key(id), key) {
 			return a.runNASAction(id)
 		}
@@ -341,6 +346,20 @@ func (a *App) runNASAction(id string) tea.Cmd {
 		return a.nasDeleteSelected()
 	case "nas_open":
 		return a.previewNASSelected()
+	case "nas_download":
+		if e, ok := a.nasSelected(); ok {
+			if e.Dir {
+				return a.setToast("Open a folder with enter to browse it, or select a file to download")
+			}
+			return a.nasDownload(e)
+		}
+		return nil
+	case "nas_backup":
+		return a.nasBackupCommand()
+	case "nas_verify":
+		return a.nasVerifyCommand()
+	case "nas_website":
+		return a.nasWebsiteCommand()
 	case "nas_device":
 		peers := a.nasPeers()
 		next := a.nasTarget + 1

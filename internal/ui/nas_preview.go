@@ -136,8 +136,11 @@ func (a *App) previewLocalNASFile(path string) tea.Cmd {
 		}
 	}
 	// Media types (video, GIF, image, audio) open in the desktop default
-	// application when one is available and otherwise do nothing.
-	_ = openGUIFile(path)
+	// application when one is available. On headless systems or when no
+	// opener exists, fall back to a toast so the open action never feels dead.
+	if !openGUIFile(path) {
+		return a.setToast("No desktop viewer available for " + filepath.Base(path) + " — saved at " + path)
+	}
 	return nil
 }
 
@@ -207,9 +210,12 @@ func (a *App) previewNASSelected() tea.Cmd {
 	if peer, isPeer := a.nasTargetPeer(); isPeer {
 		dest := filepath.Join(os.TempDir(), "tash-nas-preview", platform.SafeName(e.Name))
 		kind := nasFileKind(e.Name)
-		if kind != "text" {
+		if kind != "text" && kind != "other" {
 			if _, _, ok := nasGUICommand(dest); !ok {
-				return nil
+				// No desktop viewer: save a copy to Downloads so the file can
+				// still be opened there.
+				cmd := a.nasDownload(e)
+				return tea.Batch(a.setToast("Downloading "+e.Name+" to Downloads — no desktop viewer is available"), cmd)
 			}
 		}
 		cfg, ctx := a.cfg, a.ctx

@@ -1,21 +1,10 @@
 package main
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"flag"
 	"fmt"
 	"os"
 )
-
-// webCode turns the Tashnet key into a website login code. It is one-way:
-// the code cannot be turned back into the key.
-func webCode(key string) string {
-	mac := hmac.New(sha256.New, []byte(key))
-	mac.Write([]byte("tash-web-login-v1"))
-	return "TWEB-" + hex.EncodeToString(mac.Sum(nil))[:40]
-}
 
 func netWebcode(args []string) int {
 	fs := flag.NewFlagSet("tash net webcode", flag.ContinueOnError)

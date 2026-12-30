@@ -26,6 +26,7 @@ type Snapshot struct {
 	Plugins        []plugins.Widget       `json:"plugins,omitempty"`
 	PluginStatuses []plugins.PluginStatus `json:"-"`
 	Warnings       []string               `json:"warnings,omitempty"`
+	Alerts         []Alert                `json:"alerts,omitempty"`
 }
 
 // Collector gathers all subsystems for one refresh. Create one per app.
@@ -130,6 +131,7 @@ func (c *Collector) Collect(ctx context.Context) Snapshot {
 
 	snap.At = time.Now()
 	snap.DurationMS = time.Since(start).Milliseconds()
+	snap.Alerts = CurrentAlerts(snap)
 	return snap
 }
 

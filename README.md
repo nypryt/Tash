@@ -51,7 +51,7 @@
 - **Settings**: themes and a multi-slot true-color theme editor, gradient accents plus a gradient color editor with live preview and hue color wheel, header hostname, footer key hints, Display controls (disk mode C: / D: / combined / separate, GPU meter, sparklines, network rates), refresh interval, compact mode, Unicode/ASCII symbols, borders, header clock with configurable format and IANA timezone (or system time), navigation bar position (left/right/top/bottom), module visibility including NAS, map options, Tashnet settings, privacy mode with per-category blur controls, plugin controls including the restricted-environment toggle, deck card reordering, user-rebindable global and NAS keys, and **Key Bindings**, all written back to `config.json`.
 - **Themes**: six built-in themes (`aurora`, `nord`, `gruvbox`, `dracula`, `solarized`, `mono`) plus your own custom themes. Press `t` any page to cycle; run `:theme editor` (or Settings → Custom theme editor) for the live true-color hue/saturation color wheel, brightness controls and 8-bit RGB channel editing covering all 16.7 million accent colors, with `s`/`[`/`]` or `1`–`6` selecting the `primary`, `secondary`, `accent`, `good`, `warn` and `bad` palette slots. Run `:gradient editor` (or Settings → Gradient colors) to customize the `gradient_from`/`gradient_to` Start and End stops with a live blended preview, `r` reset to the active theme's colors, Enter to apply and Esc to cancel. Saved themes are exported as JSON into the `themes/` folder, survive config reloads and work with `tash --theme NAME` and `tash render --themes`. TrueColor output is forced for `tash render` even when piped.
 - **Privacy mode**: toggle with `:privacy` or in Settings to blur emails, hostnames, locations, IP addresses, file paths, network names, file names and plugin details across every page, overlay and detail view. A `PRIVATE` badge marks the header while active, and the blur categories are individually customizable.
-- **CLI companion**: `version`, `doctor`, `render` (demo or live), `catalog`, `net`/`tashnet`, `nas`, `plugins`, `config`, `terms` for scripting, automation and diagnostics.
+- **CLI companion**: `version`, `doctor`, `render` (demo or live), `catalog`, `net`/`tashnet`, `nas`, `plugins`, `config`, `webterm`, `terms` for scripting, automation and diagnostics.
 - **Keyboard-first**: up to nine pages with digit keys `1`–`9`. Page numbers stay contiguous when modules are hidden, so the digits always match what is on screen. Navigation sits in a left/right sidebar or a top/bottom strip; narrow terminals collapse the sidebar into a compact strip. Includes a command palette (`:`), full help (`?`), scrollable detail overlays, prompt and confirm dialogs, wrapped footer hints and toasts. Every frame stays inside the terminal width minus its last column to avoid wrap corruption on Windows Terminal and ConPTY.
 - **Resilient collectors**: Tailscale, Docker and Tashnet are optional. If Tailscale is missing at startup, stopped, half-installed, or uninstalled while Tash is running, Tash never crashes: the Network page, Deck card and overlay report it as unavailable or offline, snapshots keep retrying gracefully, and the rest of the dashboard (Docker, Catalog, Map, Settings and plugins) keeps working.
 - **No emoji**: only monochrome Unicode symbols and box drawing, with a strict ASCII fallback (`--ascii` or `use_unicode: false`).
@@ -204,6 +204,7 @@ tash net|tashnet <command> ...        Status, key, ping, message, file, agent
 tash nas <command> ...                Info, ls, upload, download, mkdir, rm, quota, enable, disable
 tash plugins <command> ...            List, run, sample, dir
 tash config <command> ...             Path, show, validate, init, backup
+tash webterm [flags]                  Browser terminal (xterm.js) served over Tailscale
 tash terms [--accept] [--json]        Read the Terms & Conditions and acceptance state
 tash version [--short] [--json]       Version, commit, build date and platform
 ```
@@ -303,6 +304,18 @@ tash config init [--force]
 tash config backup
 ```
 
+### `tash webterm`
+
+```sh
+tash webterm                                  # Tailscale IPv4, port 9090 (web_term.port)
+tash webterm --port 9090 --no-open
+tash webterm --loopback                       # 127.0.0.1 only
+tash webterm --addr 100.64.1.5:9090           # explicit Tailscale address
+tash webterm --allow-non-tailscale            # opt in to another address / loopback fallback
+```
+
+Serves a phone-friendly xterm.js terminal with keyboard and touch keys (Ctrl, Alt, Esc, Tab, arrows, Paste). It binds the machine's Tailscale IPv4 address by default and fails closed when Tailscale is unavailable unless `--loopback` or `--allow-non-tailscale` is given. Each start generates a random token required by the page and WebSocket (URL query or HttpOnly cookie); origins must match the host and concurrent sessions are capped. The server and shell processes stop when the command exits. The same start/stop control is in Settings → Network → Web terminal (persisted as `web_term.enabled`).
+
 ## Configuration
 
 Config lives in the OS user config directory under `Tash/config.json`; set `TASH_HOME` to keep everything (config, data, stacks, plugins, inbox, NAS) in a portable folder.
@@ -396,7 +409,8 @@ All builds use `CGO_ENABLED=0` and `-trimpath -ldflags "-s -w -X …"`. The sing
 - `dist/tash_<version>_windows_<arch>_setup.exe` — the native Windows installer executable embedding that target's binary plus docs and Terms.
 - `dist/tash_<version>_<goos>_<arch>_installer` — the native Linux, macOS or FreeBSD installer executable embedding that target's binary plus docs and Terms.
 - `dist/tash_<version>_<goos>_<arch>_portable.zip` (Windows) or `.tar.gz` (Linux, macOS, FreeBSD) — portable archive containing the binary, the `tash.cmd` or `tash.sh` launcher and `README.md`, `LICENSE.md`, `NOTICE`, `TERMS.md`.
-- `dist/SHA256SUMS` — SHA-256 checksums (`<digest>  <filename>`) for every binary, installer and portable archive produced by the run.
+- `dist/Tash-<version>-darwin-<arch>.dmg` — macOS disk image for `darwin-amd64` and `darwin-arm64`, built by [ZAAP](scripts/zaap/README.md) with a `Tash.app` bundle, `Applications` symlink and documentation (native `hdiutil` UDZO on macOS, deterministic pure-Go UDIF/ISO9660 fallback elsewhere).
+- `dist/SHA256SUMS` — SHA-256 checksums (`<digest>  <filename>`) for every binary, installer, portable archive and DMG produced by the run.
 
 ### Release validation
 
@@ -406,12 +420,13 @@ After a full build, verify the complete release automatically:
 go run ./scripts/validate-release -dist dist
 ```
 
-The validator fails (non-zero exit) unless all 27 expected artifacts are present and consistent. It checks:
+The validator fails (non-zero exit) unless all 29 expected artifacts are present and consistent. It checks:
 
-- exact artifact names for all 9 targets and `SHA256SUMS` completeness, format and hashes, with no unexpected or obsolete script installers;
+- exact artifact names for all 9 targets (3 artifacts each, plus a DMG for each of the 2 darwin targets) and `SHA256SUMS` completeness, format and hashes, with no unexpected or obsolete script installers;
 - executable headers for each target format (PE, ELF, Mach-O) and Go build metadata (`GOOS`, `GOARCH`, `CGO_ENABLED=0`, `GOARM=7` for `linux-armv7`);
 - embedded release version in binaries and installers, and that each installer embeds its matching binary and all docs (`README.md`, `LICENSE.md`, `NOTICE`, `TERMS.md`);
 - portable archive entries, permissions, launcher contents (`TASH_HOME` pointing to `tash-home`), embedded binary and docs;
+- macOS DMGs: `koly` trailer, resource plist and `tash-zaap` metadata, `blkx` run table/checksums, and the embedded binary payload (`Tash.app/Contents/MacOS/tash`) and `Info.plist` metadata;
 - host-native `--version` output for the matching host binary and installer.
 
 The validator runs as part of the CI release job, and `make validate` is a shortcut locally after `make cross`.

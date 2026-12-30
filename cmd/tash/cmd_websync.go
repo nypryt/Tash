@@ -1,13 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -15,76 +12,21 @@ import (
 	"time"
 
 	"tash.dev/tash/internal/config"
-	"tash.dev/tash/internal/snapshot"
-	"tash.dev/tash/internal/tashnet"
+	"tash.dev/tash/internal/version"
+	"tash.dev/tash/internal/website"
 )
 
-type webItem struct {
-	Name  string `json:"name"`
-	Info  string `json:"info,omitempty"`
-	State string `json:"state,omitempty"`
-}
+type webItem = website.Item
+
+func webCode(key string) string { return website.Code(key) }
 
 // webDashboard picks what the website shows. No IP addresses or keys.
 func webDashboard(ctx context.Context, cfg config.Config, files bool) map[string][]webItem {
-	snap := (&snapshot.Collector{Cfg: cfg}).Collect(ctx)
-	sys := snap.Sys
-	out := map[string][]webItem{
-		"System": {
-			{Name: sys.Hostname, Info: sys.Platform + " " + sys.PlatformVersion},
-			{Name: "CPU", Info: fmt.Sprintf("%.0f%%", sys.CPUPercent)},
-			{Name: "Memory", Info: fmt.Sprintf("%.0f%%", sys.MemPercent)},
-		},
-	}
-	for _, d := range sys.Disks {
-		out["System"] = append(out["System"], webItem{Name: "Disk " + d.Mount, Info: fmt.Sprintf("%.0f%%", d.Percent)})
-	}
-	for _, d := range snap.Tailscale.Devices {
-		state := "offline"
-		if d.Online {
-			state = "online"
-		}
-		out["Devices"] = append(out["Devices"], webItem{Name: d.Host, Info: d.OS, State: state})
-	}
-	for _, c := range snap.Docker.Containers {
-		out["Docker"] = append(out["Docker"], webItem{Name: c.Name, State: c.State})
-	}
-	if !files {
-		return out
-	}
-	list, err := tashnet.LocalNASList(cfg, "")
-	if err != nil {
-		return out
-	}
-	for _, e := range list.Entries {
-		if len(out["NAS"]) >= 200 {
-			break
-		}
-		info := fmtBytes(uint64(e.Size))
-		if e.Dir {
-			info = "folder"
-		}
-		out["NAS"] = append(out["NAS"], webItem{Name: e.Name, Info: info})
-	}
-	return out
+	return website.Dashboard(ctx, cfg, files)
 }
 
 func sendDashboard(site, code string, dash map[string][]webItem) error {
-	body, err := json.Marshal(map[string]any{"action": "push", "code": code, "dash": dash})
-	if err != nil {
-		return err
-	}
-	client := &http.Client{Timeout: 20 * time.Second}
-	res, err := client.Post(site+"/api/sync", "application/json", bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(io.LimitReader(res.Body, 300))
-		return fmt.Errorf("website said %s: %s", res.Status, msg)
-	}
-	return nil
+	return website.Send(site, code, dash)
 }
 
 // autoSettings is saved next to config.json when auto sync is on.
@@ -130,7 +72,7 @@ func netWebsync(args []string) int {
 	off := fs.Bool("off", false, "stop syncing automatically")
 	noFiles := fs.Bool("no-files", false, "leave out NAS file names")
 	every := fs.Duration("every", 0, "keep running and upload this often (at least 1m)")
-	site := fs.String("site", "https://tashsite.pages.dev", "website address")
+	site := fs.String("site", version.WebsiteURL, "website address")
 	cfgPath := fs.String("config", "", "config file to read")
 	if err := parseFlags(fs, args); err != nil {
 		return flagExit(err)

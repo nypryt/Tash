@@ -58,6 +58,8 @@ type Info struct {
 	GPU             GPUInfo    `json:"gpu"`
 	NetRx           uint64     `json:"net_rx"`
 	NetTx           uint64     `json:"net_tx"`
+	LocalIPs        []string   `json:"local_ips,omitempty"`
+	Listening       []PortInfo `json:"listening,omitempty"`
 	Warnings        []string   `json:"-"`
 }
 
@@ -156,6 +158,7 @@ func collect(ctx context.Context, full bool) Info {
 
 	info.Disks = collectDisks(ctx)
 	info.GPU = collectGPU(ctx)
+	info.LocalIPs, info.Listening = collectNetworkInfo(ctx)
 	return info
 }
 

@@ -11,6 +11,7 @@ import (
 
 	"tash.dev/tash/internal/config"
 	"tash.dev/tash/internal/platform"
+	"tash.dev/tash/internal/plugins"
 	"tash.dev/tash/internal/tashnet"
 	"tash.dev/tash/internal/update"
 )
@@ -55,6 +56,8 @@ func boolStatus(v bool) string {
 
 func deckCardShown(c config.Config, id string) bool {
 	switch id {
+	case "status":
+		return c.Deck.ShowStatus
 	case "system":
 		return c.Deck.ShowSystem
 	case "tailscale":
@@ -77,6 +80,8 @@ func deckCardShown(c config.Config, id string) bool {
 
 func setDeckCardShown(c *config.Config, id string, v bool) {
 	switch id {
+	case "status":
+		c.Deck.ShowStatus = v
 	case "system":
 		c.Deck.ShowSystem = v
 	case "tailscale":
@@ -98,6 +103,8 @@ func setDeckCardShown(c *config.Config, id string, v bool) {
 
 func deckCardDescription(id string) string {
 	switch id {
+	case "status":
+		return "At-a-glance overview: alerts, IP addresses, listening ports, services (Tailscale, Docker, Pi-hole, Tashnet, NAS, web terminal) and connected devices."
 	case "system":
 		return "CPU, memory, disk usage, live network throughput, load average and uptime."
 	case "tailscale":
@@ -242,14 +249,31 @@ func (a *App) settingItems() []settingItem {
 	// Deck cards -------------------------------------------------------------
 	section("Deck Cards")
 	for _, id := range c.Deck.Order {
+		if _, _, ok := parseExtensionCardID(id); ok {
+			continue
+		}
 		shown := deckCardShown(c, id)
 		hint := "space toggle · K / J move up / down"
 		if id == "tailscale" && !c.Modules.Tailscale {
 			hint = "module hidden · K / J move up / down"
 		}
-		add(settingItem{kind: setToggle, id: "card_" + id, label: deckCardTitle(id), value: boolLabel(shown), status: boolStatus(shown),
+		label := deckCardTitle(id)
+		if n := strings.TrimSpace(a.pluginExtensions().ModuleRenames["deck"]); n != "" {
+			_ = n
+		}
+		add(settingItem{kind: setToggle, id: "card_" + id, label: label, value: boolLabel(shown), status: boolStatus(shown),
 			desc: deckCardDescription(id) + " Use K and J to move this card earlier or later on the Deck.",
 			hint: hint})
+	}
+	for _, card := range a.pluginExtensions().Cards {
+		id := extensionCardID(card.PluginID, card.ID)
+		shown := !plugins.CardHidden(c, card.PluginID, card.ID)
+		desc := "Deck card added by plugin " + card.PluginName + "."
+		if card.Description != "" {
+			desc += " " + card.Description
+		}
+		add(settingItem{kind: setToggle, id: "card_" + id, label: card.Title, value: boolLabel(shown), status: boolStatus(shown),
+			desc: desc, hint: "space toggle"})
 	}
 
 	// Map --------------------------------------------------------------------
@@ -271,6 +295,17 @@ func (a *App) settingItems() []settingItem {
 		desc: "Cached peer discoveries are kept for this long. Lower values find new devices sooner, higher values reduce network chatter."})
 	add(settingItem{kind: setNumber, id: "net_ping", label: "Ping timeout", value: fmt.Sprintf("%ds", c.Network.PingTimeoutSeconds),
 		desc: "Maximum time for tailscale ping when probing a device from the Network page."})
+	webVal, webSt := "stopped", "muted"
+	if a.demo {
+		webVal, webSt = "simulated", "muted"
+	} else if a.webterm != nil && a.webterm.Running() {
+		webVal, webSt = "running", "ok"
+	} else if a.webterm != nil && a.webterm.Busy() {
+		webVal, webSt = "starting…", "warn"
+	}
+	webDesc := fmt.Sprintf("Browser terminal served over Tailscale by default on port %d using xterm.js, with keyboard and phone-friendly touch keys (Ctrl, Alt, Esc, Tab, arrows, Paste). Starting binds this machine's Tailscale IPv4 address and shows a private token URL; the server stops when Tash exits. Port and bind address persist in config.json as web_term.port and web_term.addr; `tash webterm` starts it from the CLI.", c.WebTerm.Port)
+	add(settingItem{kind: setAction, id: "webterm", label: "Web terminal", value: webVal, status: webSt,
+		desc: webDesc, hint: "enter start / stop"})
 
 	// Tashnet ----------------------------------------------------------------
 	section("Tashnet")
@@ -379,6 +414,38 @@ func (a *App) settingItems() []settingItem {
 	add(settingItem{kind: setAction, id: "plugins_open", label: "Open plugins folder", value: "Open",
 		desc: "Open the plugins folder in your system file manager."})
 
+	// Settings contributed by enabled plugins. Values live in plugin_config.
+	if ext := a.pluginExtensions(); len(ext.Settings) > 0 {
+		section("Plugin Settings")
+		for _, s := range ext.Settings {
+			id := pluginSettingID(s.PluginID, s.ID)
+			desc := s.Description
+			if desc == "" {
+				desc = "Setting added by plugin " + s.PluginName + "."
+			} else {
+				desc += " (plugin " + s.PluginName + ")"
+			}
+			switch s.Type {
+			case "bool":
+				b, _ := s.Value.(bool)
+				add(settingItem{kind: setToggle, id: id, label: s.Name, value: boolLabel(b), status: boolStatus(b), desc: desc})
+			case "choice":
+				val, _ := s.Value.(string)
+				add(settingItem{kind: setChoice, id: id, label: s.Name, value: val, desc: desc, hint: "← / → change"})
+			case "number":
+				add(settingItem{kind: setNumber, id: id, label: s.Name, value: formatPluginSettingValue(s.Value), desc: desc})
+			case "password":
+				val := "not set"
+				if str, _ := s.Value.(string); str != "" {
+					val = "set"
+				}
+				add(settingItem{kind: setText, id: id, label: s.Name, value: val, desc: desc, hint: "enter replace"})
+			default:
+				add(settingItem{kind: setText, id: id, label: s.Name, value: formatPluginSettingValue(s.Value), desc: desc, hint: "enter edit"})
+			}
+		}
+	}
+
 	// Keys -------------------------------------------------------------------
 	section("Key Bindings")
 	for _, ka := range config.KeyActions {
@@ -423,7 +490,59 @@ func (a *App) settingItems() []settingItem {
 		desc: "Restore appearance, modules, Deck cards, Map, Network and Plugins settings to their defaults. Your Tashnet key, device name, manual locations and plugin configuration are kept.",
 		hint: "enter reset (asks first)"})
 
+	// Apply plugin rename/remove overrides for built-in settings and modules.
+	ext := a.pluginExtensions()
+	removedModule := map[string]bool{}
+	for _, id := range ext.RemovedModules {
+		removedModule[id] = true
+	}
+	removedSetting := map[string]bool{}
+	for _, id := range ext.RemovedSettings {
+		removedSetting[id] = true
+	}
+	if len(removedSetting) > 0 || len(ext.SettingRenames) > 0 || len(removedModule) > 0 || len(ext.ModuleRenames) > 0 {
+		filtered := rows[:0]
+		for _, row := range rows {
+			if row.id != "" {
+				if removedSetting[row.id] {
+					continue
+				}
+				if strings.HasPrefix(row.id, "mod_") {
+					mod := strings.TrimPrefix(row.id, "mod_")
+					if removedModule[mod] {
+						continue
+					}
+					if n := strings.TrimSpace(ext.ModuleRenames[mod]); n != "" {
+						row.label = n
+					}
+				}
+				if n := strings.TrimSpace(ext.SettingRenames[row.id]); n != "" {
+					row.label = n
+				}
+			}
+			filtered = append(filtered, row)
+		}
+		rows = filtered
+	}
 	return rows
+}
+
+func formatPluginSettingValue(v any) string {
+	switch t := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return t
+	case bool:
+		return boolLabel(t)
+	case float64:
+		if t == float64(int64(t)) {
+			return fmt.Sprintf("%d", int64(t))
+		}
+		return fmt.Sprintf("%g", t)
+	default:
+		return fmt.Sprintf("%v", t)
+	}
 }
 
 func (a *App) settingSelectableIndices(rows []settingItem) []int {
@@ -674,9 +793,29 @@ func (a *App) toggleSetting(id string) tea.Cmd {
 	default:
 		if strings.HasPrefix(id, "card_") {
 			card := strings.TrimPrefix(id, "card_")
-			on := !deckCardShown(*c, card)
-			setDeckCardShown(c, card, on)
-			toast = deckCardTitle(card) + " card " + boolLabel(on)
+			if pid, cid, ok := parseExtensionCardID(card); ok {
+				wasShown := !plugins.CardHidden(*c, pid, cid)
+				plugins.SetCardHidden(c, pid, cid, wasShown)
+				title := card
+				if spec, found := a.extensionCard(card); found {
+					title = spec.Title
+				}
+				toast = title + " card " + boolLabel(!wasShown)
+			} else {
+				on := !deckCardShown(*c, card)
+				setDeckCardShown(c, card, on)
+				toast = deckCardTitle(card) + " card " + boolLabel(on)
+			}
+		} else if pid, sid, ok := parsePluginSettingID(id); ok {
+			if spec, _, found := a.pluginSettingSpec(pid, sid); found {
+				cur, _ := a.pluginSettingValue(pid, sid)
+				b, _ := cur.(bool)
+				if err := plugins.SetPluginSetting(c, pid, spec, !b); err != nil {
+					return a.setToast(err.Error())
+				}
+				toast = spec.DisplayName() + " " + boolLabel(!b)
+				refresh = true
+			}
 		}
 	}
 	if toast == "" {
@@ -727,6 +866,17 @@ func (a *App) chooseSetting(id string, dir int) tea.Cmd {
 		a.cfg.Nav.Position = cycleChoice(config.NavPositions, a.cfg.Nav.Position, dir)
 		return a.settingsChanged("Navigation bar: " + titleCase(a.cfg.Nav.Position))
 	}
+	if pid, sid, ok := parsePluginSettingID(id); ok {
+		if spec, _, found := a.pluginSettingSpec(pid, sid); found && spec.Type == "choice" {
+			cur, _ := a.pluginSettingValue(pid, sid)
+			curStr, _ := cur.(string)
+			next := cycleChoice(spec.Options, curStr, dir)
+			if err := plugins.SetPluginSetting(&a.cfg, pid, spec, next); err != nil {
+				return a.setToast(err.Error())
+			}
+			return tea.Batch(a.settingsChanged(spec.DisplayName()+": "+next), a.requestRefresh(false))
+		}
+	}
 	return nil
 }
 
@@ -776,6 +926,30 @@ func (a *App) adjustSettingNumber(id string, dir int) tea.Cmd {
 		toast = fmt.Sprintf("Pi-hole timeout %ds", c.PiHole.TimeoutSeconds)
 		refresh = true
 	default:
+		if pid, sid, ok := parsePluginSettingID(id); ok {
+			if spec, _, found := a.pluginSettingSpec(pid, sid); found && spec.Type == "number" {
+				cur, _ := a.pluginSettingValue(pid, sid)
+				curF, _ := cur.(float64)
+				step := 1.0
+				if spec.Min != nil && spec.Max != nil && *spec.Max-*spec.Min <= 10 {
+					step = 0.5
+				}
+				next := curF + float64(dir)*step
+				if spec.Min != nil && next < *spec.Min {
+					next = *spec.Min
+				}
+				if spec.Max != nil && next > *spec.Max {
+					next = *spec.Max
+				}
+				if err := plugins.SetPluginSetting(c, pid, spec, next); err != nil {
+					return a.setToast(err.Error())
+				}
+				toast = fmt.Sprintf("%s: %s", spec.DisplayName(), formatPluginSettingValue(next))
+				refresh = true
+			}
+		}
+	}
+	if toast == "" {
 		return nil
 	}
 	cmd := a.settingsChanged(toast)
@@ -820,6 +994,22 @@ func (a *App) promptForSetting(id string) tea.Cmd {
 			"Pi-hole v6 admin or app password. Leave empty to clear the stored password.",
 			"", "set_pihole_password")
 	default:
+		if pid, sid, ok := parsePluginSettingID(id); ok {
+			if spec, _, found := a.pluginSettingSpec(pid, sid); found {
+				cur := ""
+				if spec.Type != "password" {
+					if v, ok := a.pluginSettingValue(pid, sid); ok {
+						cur = formatPluginSettingValue(v)
+					}
+				}
+				hint := "Stored in plugin_config for plugin " + pid + ". Leave empty to clear."
+				if spec.Description != "" {
+					hint = spec.Description
+				}
+				a.openPrompt(spec.DisplayName(), hint, cur, "plugin_setting:"+id)
+				return nil
+			}
+		}
 		if strings.HasPrefix(id, "key_") {
 			action := strings.TrimPrefix(id, "key_")
 			ka, ok := config.KeyActionByID(action)
@@ -863,6 +1053,8 @@ func (a *App) runSettingAction(id string) tea.Cmd {
 		return a.showKeyDetail()
 	case "tashnet_agent":
 		return a.toggleAgent()
+	case "webterm":
+		return a.toggleWebTerm()
 	case "check_update":
 		return a.checkForUpdate()
 	case "plugins_sample":

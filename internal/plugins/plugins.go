@@ -35,6 +35,20 @@ type Manifest struct {
 	Timeout     int               `json:"timeout,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
 	Dir         string            `json:"-"`
+
+	// Extension points. All fields are optional and older manifests remain
+	// valid unchanged.
+	Modules        []ModuleSpec      `json:"modules,omitempty"`
+	Settings       []SettingSpec     `json:"settings,omitempty"`
+	Tabs           []TabSpec         `json:"tabs,omitempty"`
+	Cards          []CardSpec        `json:"cards,omitempty"`
+	CatalogApps    []CatalogAppSpec  `json:"catalog_apps,omitempty"`
+	Permissions    []string          `json:"permissions,omitempty"`
+	Concurrency    int               `json:"concurrency,omitempty"`
+	RenameModules  map[string]string `json:"rename_modules,omitempty"`
+	RemoveModules  []string          `json:"remove_modules,omitempty"`
+	RenameSettings map[string]string `json:"rename_settings,omitempty"`
+	RemoveSettings []string          `json:"remove_settings,omitempty"`
 }
 
 // Widget is one piece of plugin output shown on the Deck and Plugins pages.
@@ -44,6 +58,7 @@ type Widget struct {
 	Detail string    `json:"detail,omitempty"`
 	Status string    `json:"status,omitempty"`
 	Spark  []float64 `json:"sparkline,omitempty"`
+	Tab    string    `json:"tab,omitempty"`
 }
 
 type Result struct {
@@ -62,14 +77,15 @@ type PluginStatus struct {
 
 // Input is passed to plugins as JSON on stdin.
 type Input struct {
-	Protocol int            `json:"protocol"`
-	Plugin   string         `json:"plugin"`
-	Hostname string         `json:"hostname"`
-	OS       string         `json:"os"`
-	Arch     string         `json:"arch"`
-	Version  string         `json:"tash_version"`
-	Time     time.Time      `json:"time"`
-	Config   map[string]any `json:"config,omitempty"`
+	Protocol    int            `json:"protocol"`
+	Plugin      string         `json:"plugin"`
+	Hostname    string         `json:"hostname"`
+	OS          string         `json:"os"`
+	Arch        string         `json:"arch"`
+	Version     string         `json:"tash_version"`
+	Time        time.Time      `json:"time"`
+	Config      map[string]any `json:"config,omitempty"`
+	Permissions []string       `json:"permissions,omitempty"`
 }
 
 type cached struct {
@@ -90,7 +106,7 @@ type Manager struct {
 	manifests []Manifest
 	broken    []PluginStatus
 	cache     map[string]cached
-	flights   map[string]*pluginFlight
+	flights   map[string][]*pluginFlight
 }
 
 var (
@@ -99,7 +115,7 @@ var (
 )
 
 func NewManager(cfg config.Config) *Manager {
-	m := &Manager{cfg: cfg, cache: map[string]cached{}, flights: map[string]*pluginFlight{}}
+	m := &Manager{cfg: cfg, cache: map[string]cached{}, flights: map[string][]*pluginFlight{}}
 	_ = m.Reload()
 	return m
 }
@@ -238,6 +254,9 @@ func validateManifest(mf *Manifest, dir string, cfg config.Config) error {
 		}
 	}
 	if _, err := resolveEntry(dir, mf.Entry); err != nil {
+		return err
+	}
+	if err := validateExtensions(mf); err != nil {
 		return err
 	}
 	return nil
@@ -382,11 +401,16 @@ func (m *Manager) runShared(ctx context.Context, cfg config.Config, mf Manifest)
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	limit := mf.Concurrency
+	if limit < 1 {
+		limit = 1
+	}
 	m.mu.Lock()
 	if m.flights == nil {
-		m.flights = map[string]*pluginFlight{}
+		m.flights = map[string][]*pluginFlight{}
 	}
-	if f, ok := m.flights[mf.ID]; ok {
+	if active := m.flights[mf.ID]; len(active) > 0 && (limit == 1 || len(active) >= limit) {
+		f := active[0]
 		m.mu.Unlock()
 		select {
 		case <-f.done:
@@ -396,15 +420,24 @@ func (m *Manager) runShared(ctx context.Context, cfg config.Config, mf Manifest)
 		}
 	}
 	f := &pluginFlight{done: make(chan struct{})}
-	m.flights[mf.ID] = f
+	m.flights[mf.ID] = append(m.flights[mf.ID], f)
 	m.mu.Unlock()
 
 	res := m.run(ctx, cfg, mf)
 	f.res = res
 	m.store(mf.ID, res)
 	m.mu.Lock()
-	if m.flights[mf.ID] == f {
+	list := m.flights[mf.ID]
+	for i, candidate := range list {
+		if candidate == f {
+			list = append(list[:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(list) == 0 {
 		delete(m.flights, mf.ID)
+	} else {
+		m.flights[mf.ID] = list
 	}
 	m.mu.Unlock()
 	close(f.done)
@@ -444,9 +477,10 @@ func (m *Manager) run(ctx context.Context, cfg config.Config, mf Manifest) Resul
 		Hostname: host,
 		OS:       platform.Current(),
 		Arch:     platform.ArchLabel(),
-		Version:  version.Version,
-		Time:     start,
-		Config:   cfg.PluginConfig[mf.ID],
+		Version:     version.Version,
+		Time:        start,
+		Config:      EffectiveConfig(mf, cfg, mf.ID),
+		Permissions: append([]string(nil), mf.Permissions...),
 	}
 	inputJSON, _ := json.Marshal(input)
 	env, replaceEnv := pluginEnvironment(cfg, mf, host)
@@ -538,6 +572,7 @@ func pluginEnvironment(cfg config.Config, mf Manifest, host string) ([]string, b
 		"TASH_OS="+platform.Current(),
 		"TASH_ARCH="+platform.ArchLabel(),
 		"TASH_VERSION="+version.Version,
+		"TASH_PLUGIN_PERMISSIONS="+strings.Join(mf.Permissions, ","),
 	)
 	keys := make([]string, 0, len(mf.Env))
 	for k := range mf.Env {
@@ -707,6 +742,7 @@ func normalizeWidgets(in []Widget, mf Manifest) []Widget {
 		default:
 			w.Status = "ok"
 		}
+		w.Tab = truncRunes(strings.TrimSpace(w.Tab), 40)
 		if len(w.Spark) > 64 {
 			w.Spark = w.Spark[:64]
 		}

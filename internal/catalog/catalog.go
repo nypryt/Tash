@@ -121,8 +121,10 @@ func (a App) UninstallPlan(goos string) []string {
 }
 
 type Manager struct {
-	Apps []App
-	byID map[string]App
+	Apps   []App
+	byID   map[string]App
+	base   []App
+	baseID map[string]App
 }
 
 type catalogFile struct {
@@ -155,7 +157,45 @@ func Load() (*Manager, error) {
 		m.byID[app.ID] = app
 		m.Apps = append(m.Apps, app)
 	}
+	m.base = append([]App(nil), m.Apps...)
+	m.baseID = make(map[string]App, len(m.byID))
+	for id, app := range m.byID {
+		m.baseID[id] = app
+	}
 	return m, nil
+}
+
+// SetPluginApps replaces the extra apps contributed by plugins. Built-in apps
+// always win on ID conflicts and invalid entries are ignored. It returns the
+// number of plugin apps accepted.
+func (m *Manager) SetPluginApps(extra []App) int {
+	apps := append([]App(nil), m.base...)
+	byID := make(map[string]App, len(m.baseID)+len(extra))
+	for id, app := range m.baseID {
+		byID[id] = app
+	}
+	added := 0
+	for _, app := range extra {
+		app.ID = strings.ToLower(strings.TrimSpace(app.ID))
+		if app.ID == "" {
+			continue
+		}
+		if _, exists := byID[app.ID]; exists {
+			continue
+		}
+		if app.IsSystem() && len(app.Detect) == 0 {
+			app.Detect = []string{app.ID}
+		}
+		if err := validate(app); err != nil {
+			continue
+		}
+		byID[app.ID] = app
+		apps = append(apps, app)
+		added++
+	}
+	m.Apps = apps
+	m.byID = byID
+	return added
 }
 
 func (m *Manager) Get(id string) (App, bool) {

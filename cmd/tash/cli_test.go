@@ -107,7 +107,7 @@ func TestLoadConfigRespectsCreateFlag(t *testing.T) {
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("config file was not created: %v", err)
 	}
-	if cfg.Deck.Order == nil || len(cfg.Deck.Order) != 8 {
+	if cfg.Deck.Order == nil || len(cfg.Deck.Order) != 9 {
 		t.Errorf("default deck order not populated: %v", cfg.Deck.Order)
 	}
 

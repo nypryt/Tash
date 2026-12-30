@@ -19,11 +19,11 @@ func aboutMeta() string {
 func (a *App) updateAbout(key string) tea.Cmd {
 	switch key {
 	case "`":
-		a.aboutEgg = !a.aboutEgg
+		a.aboutLogo = !a.aboutLogo
 		return nil
 	case "esc":
-		if a.aboutEgg {
-			a.aboutEgg = false
+		if a.aboutLogo {
+			a.aboutLogo = false
 		}
 		return nil
 	case "o":
@@ -41,10 +41,16 @@ func (a *App) updateAbout(key string) tea.Cmd {
 	return nil
 }
 
-// aboutEggLines renders the full-screen "`" easter egg: a flowing 01010
-// stream painted in the active theme with a large themed TASH wordmark
-// centered on top.
-func (a *App) aboutEggLines(w, h int) []string {
+func logoHash(x, y, t int) uint32 {
+	h := uint32(x)*374761393 + uint32(y)*668265263 + uint32(t)*1442695041
+	h = (h ^ (h >> 13)) * 1274126177
+	return h ^ (h >> 16)
+}
+
+// aboutLogoLines renders the full-screen Logo view (toggled with "`" on
+// About): a cmatrix-style digital rain of cascading glyph trails in the active
+// theme with the TASH wordmark glowing in the middle of the rain.
+func (a *App) aboutLogoLines(w, h int) []string {
 	if w < 1 || h < 1 {
 		return nil
 	}
@@ -76,27 +82,63 @@ func (a *App) aboutEggLines(w, h int) []string {
 			artW = lw
 		}
 	}
-	// The stream scrolls one cell per frame (and with the wall clock when not
-	// in demo mode) so the binary digits visibly flow across the background.
-	shift := a.frame
-	if !a.demo {
-		shift += int(a.now.UnixNano() / int64(250*time.Millisecond))
+	alphabet := []rune("01TASH#%&@$+=<>/\\|01TASH")
+	if !a.cfg.UseUnicode {
+		alphabet = []rune("01TASH#*+=<>01")
 	}
-	pattern := "01010"
+	// Advance the rain on the wall clock in live mode and on the frame counter
+	// in demo mode so tests and static renders stay deterministic.
+	tick := int64(a.frame) * 2
+	if !a.demo {
+		tick = a.now.UnixNano() / int64(90*time.Millisecond)
+	}
+	type column struct {
+		head  int
+		trail int
+	}
+	cols := make([]column, w)
+	for x := 0; x < w; x++ {
+		trail := 6 + int(logoHash(x, 0, 1)%12)
+		speed := 1 + int(logoHash(x, 0, 2)%3)
+		offset := int(logoHash(x, 0, 3) % uint32(h+trail+4))
+		span := h + trail + 4
+		head := int((tick*int64(speed)+int64(offset))%int64(span)) - trail
+		cols[x] = column{head: head, trail: trail}
+	}
+	// rain draws a single background cell, shading the trail from the bright
+	// leading glyph down to nearly invisible tail characters.
+	rain := func(x, y int) string {
+		c := cols[x]
+		d := c.head - y
+		if d < 0 || d > c.trail {
+			return " "
+		}
+		hval := logoHash(x, y, int(tick/3))
+		ch := alphabet[int(hval)%len(alphabet)]
+		// Glyphs flicker as they fall, changing a few times per head step.
+		if d > 0 && int(logoHash(x, y, int(tick/7)))%3 == 0 {
+			ch = alphabet[int(logoHash(x, y, int(tick/5)+17))%len(alphabet)]
+		}
+		switch {
+		case d == 0:
+			return boldFG(p.Accent).Render(string(ch))
+		case d <= 2:
+			return boldFG(p.Primary).Render(string(ch))
+		case d <= 5:
+			return fg(p.Secondary).Render(string(ch))
+		case d <= 9:
+			return fg(p.Muted).Render(string(ch))
+		default:
+			return fg(p.Faint).Render(string(ch))
+		}
+	}
 	bgLine := func(y, from, count int) string {
 		if count <= 0 {
 			return ""
 		}
 		var sb strings.Builder
-		// Build per-cell so the two faint theme colors alternate gently while
-		// still forming a continuous 01010 pattern.
 		for x := from; x < from+count; x++ {
-			ch := pattern[(x+y*3+shift)%len(pattern)]
-			col := p.Faint
-			if (x/5+y)%2 == 0 {
-				col = p.Border
-			}
-			sb.WriteString(fg(col).Render(string(ch)))
+			sb.WriteString(rain(x, y))
 		}
 		return sb.String()
 	}
@@ -113,15 +155,18 @@ func (a *App) aboutEggLines(w, h int) []string {
 			if ai%2 == 1 {
 				from, to = p.Primary, p.Accent
 			}
-			styled := a.gradientText(row, from, to)
-			out = append(out, bgLine(y, 0, padL)+styled+bgLine(y, padL+aw, padR))
+			logoText := a.gradientText(row, from, to)
+			out = append(out, bgLine(y, 0, padL)+logoText+bgLine(y, padL+aw, padR))
 			continue
 		}
 		if y == top+len(art)+1 && h >= top+len(art)+3 {
-			label := "` back to About"
-			padL := maxInt(0, (w-len(label))/2)
-			padR := maxInt(0, w-padL-len(label))
-			out = append(out, bgLine(y, 0, padL)+fg(p.Muted).Render(label)+bgLine(y, padL+len(label), padR))
+			label := "` Logo · press ` or esc to close"
+			if len([]rune(label)) > w {
+				label = "` Logo"
+			}
+			padL := maxInt(0, (w-len([]rune(label)))/2)
+			padR := maxInt(0, w-padL-len([]rune(label)))
+			out = append(out, bgLine(y, 0, padL)+fg(p.Muted).Render(label)+bgLine(y, padL+len([]rune(label)), padR))
 			continue
 		}
 		out = append(out, bgLine(y, 0, w))
@@ -306,7 +351,7 @@ func (a *App) aboutInfoLines(inner int) []string {
 	kv("Repository", version.RepoURL)
 	kv("Docs", version.DocsURL)
 	kv("Issues", version.IssuesURL)
-	body = append(body, "  "+fg(p.Faint).Render(a.trunc(a.txt("o website · s site source · d docs · i issues · l terms · ` easter egg"), maxInt(4, inner-2))))
+	body = append(body, "  "+fg(p.Faint).Render(a.trunc(a.txt("o website · s site source · d docs · i issues · l terms · ` Logo"), maxInt(4, inner-2))))
 
 	section("LICENSE & COPYRIGHT")
 	body = append(body, "  "+boldFG(p.Text).Render(version.LicenseName+" ("+version.License+")"))
@@ -318,8 +363,8 @@ func (a *App) aboutInfoLines(inner int) []string {
 }
 
 func (a *App) viewAbout(width, height int) []string {
-	if a.aboutEgg {
-		return fitViewLines(a.aboutEggLines(a.layoutWidth(), maxInt(1, a.height)), width, height)
+	if a.aboutLogo {
+		return fitViewLines(a.aboutLogoLines(a.layoutWidth(), maxInt(1, a.height)), width, height)
 	}
 	meta := a.txt(aboutMeta())
 	bodyH := maxInt(1, height-a.boxChromeH())

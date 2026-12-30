@@ -3,7 +3,9 @@
 // It verifies all nine target binaries and native installers (names, executable
 // headers, build metadata, embedded version and payload), portable archives
 // (entry names, modes, launcher names, embedded binary and documentation),
-// SHA256SUMS, and the host's reported `--version` output.
+// macOS ZAAP disk images for the darwin targets (UDIF trailer, metadata,
+// blkx checksums and embedded payload), SHA256SUMS, and the host's reported
+// `--version` output.
 //
 // Usage:
 //
@@ -31,6 +33,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	zaap "tash.dev/tash/scripts/zaap/zaaplib"
 )
 
 type target struct {
@@ -44,6 +48,7 @@ type target struct {
 	binaryName    string
 	installerName string
 	portableName  string
+	dmgName       string
 }
 
 var targets = []target{
@@ -85,7 +90,7 @@ func main() {
 	if err := validate(*rootDir, *distDir, version, *runHost); err != nil {
 		fatalf("release validation failed:\n%v", err)
 	}
-	fmt.Printf("release %s is valid: %d targets, %d artifacts\n", version, len(targets), len(targets)*3)
+	fmt.Printf("release %s is valid: %d targets, %d artifacts\n", version, len(targets), len(expectedNames(version)))
 }
 
 func fatalf(format string, args ...any) {
@@ -113,6 +118,9 @@ func expectedNames(version string) []string {
 	for i := range targets {
 		initTarget(&targets[i], version)
 		out = append(out, targets[i].binaryName, targets[i].installerName, targets[i].portableName)
+		if targets[i].dmgName != "" {
+			out = append(out, targets[i].dmgName)
+		}
 	}
 	sort.Strings(out)
 	return out
@@ -130,6 +138,10 @@ func initTarget(t *target, version string) {
 		t.installerName = fmt.Sprintf("tash_%s_%s_%s_installer", version, t.goos, t.arch)
 	}
 	t.portableName = fmt.Sprintf("tash_%s_%s_%s_portable%s", version, t.goos, t.arch, t.portableExt)
+	t.dmgName = ""
+	if t.goos == "darwin" {
+		t.dmgName = fmt.Sprintf("Tash-%s-darwin-%s.dmg", version, t.arch)
+	}
 }
 
 type validator struct {
@@ -221,6 +233,12 @@ func validate(root, dist, version string, runHost bool) error {
 		if _, ok := v.checkArtifact(t.portableName, sums); ok {
 			v.checkPortable(t, portPath, binData, docBytes)
 		}
+		if t.dmgName != "" {
+			dmgPath := filepath.Join(dist, t.dmgName)
+			if dmgData, ok := v.checkArtifact(t.dmgName, sums); ok {
+				v.checkDMG(t, dmgPath, dmgData, binData)
+			}
+		}
 	}
 
 	if len(v.errs) > 0 {
@@ -302,6 +320,53 @@ func (v *validator) checkHostVersion(path string, t *target, wantVersion []byte)
 	}
 	if !bytes.Contains(out, wantVersion) {
 		v.failf("%s --version output %q does not report %s", filepath.Base(path), strings.TrimSpace(string(out)), wantVersion)
+	}
+}
+
+func (v *validator) checkDMG(t *target, path string, data, binData []byte) {
+	name := filepath.Base(path)
+	info, err := zaap.Verify(data)
+	if err != nil {
+		v.failf("%s: %v", name, err)
+		return
+	}
+	if info.Version != v.version {
+		v.failf("%s: metadata version %q, want %q", name, info.Version, v.version)
+	}
+	if info.Arch != t.arch {
+		v.failf("%s: metadata arch %q, want %q", name, info.Arch, t.arch)
+	}
+	if info.Bundle != zaap.DefaultBundleName {
+		v.failf("%s: metadata bundle %q, want %q", name, info.Bundle, zaap.DefaultBundleName)
+	}
+	if info.BundleID != zaap.DefaultBundleID {
+		v.failf("%s: metadata bundle id %q, want %q", name, info.BundleID, zaap.DefaultBundleID)
+	}
+	if info.BinaryName != zaap.DefaultBinaryName {
+		v.failf("%s: metadata binary %q, want %q", name, info.BinaryName, zaap.DefaultBinaryName)
+	}
+	wantBinaryPath := zaap.DefaultBundleName + "/Contents/MacOS/" + zaap.DefaultBinaryName
+	if info.BinaryPath != wantBinaryPath {
+		v.failf("%s: metadata binary path %q, want %q", name, info.BinaryPath, wantBinaryPath)
+	}
+	if binData != nil {
+		if err := info.CheckBinary(binData); err != nil {
+			v.failf("%s: %v", name, err)
+		}
+	}
+	if info.Format == zaap.FormatPure {
+		for _, doc := range docs {
+			found := false
+			for _, f := range info.Files {
+				if f == doc {
+					found = true
+					break
+				}
+			}
+			if !found {
+				v.failf("%s: ISO payload is missing %s", name, doc)
+			}
+		}
 	}
 }
 

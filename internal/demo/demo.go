@@ -82,6 +82,13 @@ func Snapshot(t time.Time) snapshot.Snapshot {
 		LoadSupported:   true,
 		NetRx:           netRx,
 		NetTx:           netTx,
+		LocalIPs:        []string{"192.168.1.42", "10.10.0.5"},
+		Listening: []sysinfo.PortInfo{
+			{Port: 22, Proto: "TCP", Process: "sshd", PID: 812},
+			{Port: 8096, Proto: "TCP", Process: "docker-proxy", PID: 2410},
+			{Port: 3001, Proto: "TCP", Process: "docker-proxy", PID: 2612},
+			{Port: 47821, Proto: "TCP", Process: "tash", PID: 4420},
+		},
 		GPU: sysinfo.GPUInfo{
 			Available: true,
 			Name:      "NVIDIA GeForce RTX 4080 SUPER",
@@ -183,7 +190,7 @@ func Snapshot(t time.Time) snapshot.Snapshot {
 		},
 	}
 
-	return snapshot.Snapshot{
+	snap := snapshot.Snapshot{
 		At:             now,
 		DurationMS:     184,
 		Sys:            sys,
@@ -194,6 +201,8 @@ func Snapshot(t time.Time) snapshot.Snapshot {
 		Plugins:        demoWidgets(),
 		PluginStatuses: demoPluginStatuses(now),
 	}
+	snap.Alerts = snapshot.CurrentAlerts(snap)
+	return snap
 }
 
 func demoContainer(name, image, state, status, ports, app, project, created string) docker.Container {

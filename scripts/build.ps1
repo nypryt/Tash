@@ -219,6 +219,27 @@ foreach ($t in $resolved) {
     $built += $archive
 }
 
+# macOS disk images: package each darwin binary into a ZAAP .dmg.
+foreach ($t in $resolved) {
+    $spec = Get-TargetSpec $t
+    if ($spec.GOOS -ne "darwin") { continue }
+    $archLabel = $spec.ArchLabel
+    $binary = "tash_darwin_${archLabel}"
+    $out = Join-Path "dist" $binary
+    $dmgName = "Tash-${Version}-darwin-${archLabel}.dmg"
+    $dmgOut = Join-Path "dist" $dmgName
+    Write-Host "==> dmg $t -> $dmgOut"
+    $dmgLines = & $Go run ./scripts/zaap "-binary=$out" "-arch=$archLabel" "-out=$dmgOut" "-version=$Version" "-docs=."
+    if ($LASTEXITCODE -ne 0) {
+        throw "DMG build failed for $t (exit $LASTEXITCODE)"
+    }
+    $dmgLines | ForEach-Object { if ($_ -and $_.Trim()) { Write-Host $_ } }
+    if (-not (Test-Path -LiteralPath $dmgOut -PathType Leaf)) {
+        throw "DMG output missing for ${t}: $dmgOut"
+    }
+    $built += $dmgOut
+}
+
 # Write checksums for every artifact produced by this build.
 $sums = @()
 foreach ($file in @($built | Sort-Object -Unique)) {

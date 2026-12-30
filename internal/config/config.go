@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -122,6 +123,7 @@ var KeyActions = []KeyAction{
 	{"help", "Help", "Open the help overlay listing pages and shortcuts."},
 	{"palette", "Command palette", "Open the : command palette."},
 	{"search", "Global search", "Open global search across every page, setting, app, plugin and container."},
+	{"alerts", "Alerts", "Open the alert list with recent failures such as NAS corruption or unexpected service shutdowns."},
 	{"catalog_search", "Catalog search", "On the Catalog page: filter the app list."},
 	{"refresh", "Refresh now", "Refresh every collector immediately."},
 	{"theme", "Cycle theme", "Cycle through the built-in and custom color themes."},
@@ -131,9 +133,13 @@ var KeyActions = []KeyAction{
 	{"nas_upload", "NAS upload", "On the NAS page: upload a local file to the current folder."},
 	{"nas_newdir", "NAS new folder", "On the NAS page: create a folder in the current folder."},
 	{"nas_delete", "NAS delete", "On the NAS page: delete the selected file or folder."},
-	{"nas_open", "NAS open local", "On the NAS page: open or preview the selected local file."},
+	{"nas_open", "NAS open local", "On the NAS page: open or preview the selected file — text and photos open in Tash or the desktop viewer, videos in the desktop player."},
+	{"nas_download", "NAS download", "On the NAS page: copy the selected file to Downloads/TashNAS on this computer."},
 	{"nas_device", "NAS switch device", "On the NAS page: cycle between the local NAS and peers."},
 	{"nas_toggle", "NAS enable/disable", "On the NAS page: enable or disable sharing this device's NAS."},
+	{"nas_backup", "NAS backup", "On the NAS page: archive the NAS with a SHA-256 manifest into Downloads/TashNAS."},
+	{"nas_verify", "NAS integrity check", "On the NAS page: scan the local NAS for interrupted uploads and checksum changes."},
+	{"nas_website", "NAS website sync", "On the NAS page: upload the NAS listing, usage and integrity summary to your Tash website account."},
 	{"pihole_refresh", "Pi-hole refresh", "On the Pi-hole page: query Pi-hole immediately."},
 	{"pihole_toggle", "Pi-hole blocking", "On the Pi-hole page: enable or disable DNS blocking."},
 	{"pihole_open", "Pi-hole admin", "On the Pi-hole page: open the Pi-hole web interface."},
@@ -146,6 +152,7 @@ func DefaultKeymap() map[string]string {
 		"help":           "?",
 		"palette":        ":",
 		"search":         "/",
+		"alerts":         "!",
 		"catalog_search": "f",
 		"refresh":        "r",
 		"theme":          "t",
@@ -156,8 +163,12 @@ func DefaultKeymap() map[string]string {
 		"nas_newdir":     "n",
 		"nas_delete":     "d",
 		"nas_open":       "o",
+		"nas_download":   "s",
 		"nas_device":     "p",
 		"nas_toggle":     "e",
+		"nas_backup":     "b",
+		"nas_verify":     "v",
+		"nas_website":    "w",
 		"pihole_refresh": "R",
 		"pihole_toggle":  "b",
 		"pihole_open":    "w",
@@ -206,10 +217,26 @@ type Config struct {
 	NAS             NAS                       `json:"nas"`
 	PiHole          PiHole                    `json:"pihole"`
 	Plugins         Plugins                   `json:"plugins"`
+	WebTerm         WebTerm                   `json:"web_term"`
 	Locations       map[string]geo.Location   `json:"locations,omitempty"`
 	DisabledPlugins []string                  `json:"disabled_plugins,omitempty"`
 	PluginConfig    map[string]map[string]any `json:"plugin_config,omitempty"`
+
+	// raw holds the on-disk JSON this config was loaded from so fields that
+	// belong to newer Tash versions survive a downgrade and re-upgrade.
+	raw map[string]any
 }
+
+// WebTerm configures the optional port-9090 browser terminal served over
+// Tailscale. It is disabled by default and can be started from Settings or
+// with "tash webterm".
+type WebTerm struct {
+	Enabled bool   `json:"enabled"`
+	Port    int    `json:"port"`
+	Addr    string `json:"addr,omitempty"`
+}
+
+const DefaultWebTermPort = 9090
 
 type Modules struct {
 	Docker    bool `json:"docker"`
@@ -247,6 +274,7 @@ type Deck struct {
 	ShowPlugins      bool     `json:"show_plugins"`
 	ShowQuickActions bool     `json:"show_quick_actions"`
 	ShowActivity     bool     `json:"show_activity"`
+	ShowStatus       bool     `json:"show_status"`
 	Order            []string `json:"order"`
 }
 
@@ -303,7 +331,7 @@ type Plugins struct {
 	InheritEnv bool `json:"inherit_env,omitempty"`
 }
 
-var deckCards = []string{"system", "tailscale", "tashnet", "docker", "pihole", "plugins", "quick", "activity"}
+var deckCards = []string{"status", "system", "tailscale", "tashnet", "docker", "pihole", "plugins", "quick", "activity"}
 
 func Default() Config {
 	host, _ := os.Hostname()
@@ -339,7 +367,7 @@ func Default() Config {
 		Deck: Deck{
 			ShowSystem: true, ShowTailscale: true, ShowTashnet: true,
 			ShowDocker: true, ShowPiHole: true, ShowPlugins: true, ShowQuickActions: true,
-			ShowActivity: true, Order: append([]string{}, deckCards...),
+			ShowActivity: true, ShowStatus: true, Order: append([]string{}, deckCards...),
 		},
 		Map: Map{ShowRelays: true, ShowLabels: true, ShowGrid: true, AutoFit: true},
 		Network: Network{
@@ -356,6 +384,7 @@ func Default() Config {
 		NAS:     NAS{Enabled: true, QuotaBytes: DefaultNASQuotaBytes},
 		PiHole:  PiHole{TimeoutSeconds: 4},
 		Plugins: Plugins{TimeoutSeconds: 15, AutoRun: true},
+		WebTerm: WebTerm{Port: DefaultWebTermPort},
 	}
 }
 
@@ -407,6 +436,10 @@ func Load(path string) (Config, string, error) {
 			return recovered, path, nil
 		}
 		return Default(), path, fmt.Errorf("parse %s: %w", path, err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(b, &raw); err == nil {
+		cfg.raw = raw
 	}
 	cfg.Validate()
 	return cfg, path, nil
@@ -602,6 +635,11 @@ func (c *Config) Validate() {
 		}
 	}
 	c.Deck.Order = order
+	if c.WebTerm.Port == 0 {
+		c.WebTerm.Port = DefaultWebTermPort
+	}
+	c.WebTerm.Port = clamp(c.WebTerm.Port, 1024, 65535)
+	c.WebTerm.Addr = strings.TrimSpace(c.WebTerm.Addr)
 	c.DisabledPlugins = uniqueStrings(c.DisabledPlugins)
 }
 
@@ -610,6 +648,12 @@ func validCard(id string) bool {
 		if c == id {
 			return true
 		}
+	}
+	// Deck cards contributed by plugins use "plugin:<plugin>:<card>" and are
+	// validated against their manifest when the plugin manager loads.
+	if strings.HasPrefix(id, "plugin:") {
+		parts := strings.Split(id, ":")
+		return len(parts) == 3 && parts[1] != "" && parts[2] != ""
 	}
 	return false
 }
@@ -653,7 +697,7 @@ func SaveTo(path string, c Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(c, "", "  ")
+	b, err := marshalConfig(c)
 	if err != nil {
 		return err
 	}
@@ -756,6 +800,13 @@ func (c Config) CardEnabled(id string) bool {
 		return c.Deck.ShowQuickActions
 	case "activity":
 		return c.Deck.ShowActivity
+	case "status":
+		return c.Deck.ShowStatus
+	}
+	if strings.HasPrefix(id, "plugin:") {
+		// Hidden plugin cards are filtered through the plugin's card hidden
+		// override in ExtensionSet; unknown cards are ignored on the Deck.
+		return true
 	}
 	return false
 }
@@ -1239,4 +1290,66 @@ func (c *Config) SetLocation(name string, loc geo.Location) {
 		return
 	}
 	c.Locations[key] = loc
+}
+
+// marshalConfig encodes c while preserving fields from newer Tash versions
+// that this binary does not know about. That lets a user downgrade, keep
+// running, and re-upgrade without losing newer settings.
+func marshalConfig(c Config) ([]byte, error) {
+	b, err := json.Marshal(c)
+	if err != nil {
+		return nil, err
+	}
+	if len(c.raw) == 0 {
+		return json.MarshalIndent(c, "", "  ")
+	}
+	var cur map[string]any
+	if err := json.Unmarshal(b, &cur); err != nil {
+		return nil, err
+	}
+	mergePreserved(cur, c.raw, reflect.TypeOf(Config{}))
+	return json.MarshalIndent(cur, "", "  ")
+}
+
+func mergePreserved(cur, orig map[string]any, typ reflect.Type) {
+	if typ.Kind() != reflect.Struct {
+		return
+	}
+	fields := make(map[string]reflect.Type)
+	for i := 0; i < typ.NumField(); i++ {
+		f := typ.Field(i)
+		if f.PkgPath != "" {
+			continue
+		}
+		tag := f.Tag.Get("json")
+		if tag == "-" {
+			continue
+		}
+		name := strings.Split(tag, ",")[0]
+		if name == "" {
+			name = f.Name
+		}
+		fields[name] = derefType(f.Type)
+	}
+	for k, ov := range orig {
+		ft, known := fields[k]
+		if !known {
+			cur[k] = ov
+			continue
+		}
+		if ft.Kind() == reflect.Struct {
+			cm, cok := cur[k].(map[string]any)
+			om, ook := ov.(map[string]any)
+			if cok && ook {
+				mergePreserved(cm, om, ft)
+			}
+		}
+	}
+}
+
+func derefType(t reflect.Type) reflect.Type {
+	for t.Kind() == reflect.Ptr {
+		t = t.Elem()
+	}
+	return t
 }

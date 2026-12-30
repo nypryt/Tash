@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,21 +12,78 @@ import (
 	"strings"
 )
 
-func installTools(plan installPlan, opts options, stdout, stderr io.Writer) string {
+// Test seams for tool detection and installation.
+var (
+	toolLookPath       = findTool
+	installTailscaleFn = installTailscaleIfMissing
+	installGoFn        = installGoIfMissing
+)
+
+// promptYes asks a yes/no question with an optional default. Blank answers
+// and EOF use the default; only an explicit no declines.
+func promptYes(r *bufio.Reader, stdout io.Writer, question string, defaultYes bool) bool {
+	marker := "[y/N]"
+	if defaultYes {
+		marker = "[Y/n]"
+	}
+	for {
+		fmt.Fprintf(stdout, "%s %s: ", question, marker)
+		line, err := r.ReadString('\n')
+		answer := strings.ToLower(strings.TrimSpace(line))
+		if answer == "" {
+			if err != nil {
+				return defaultYes
+			}
+			return defaultYes
+		}
+		switch answer {
+		case "y", "yes", "ye", "yeah", "yep", "sure", "ok", "okay":
+			return true
+		case "n", "no", "nope", "skip":
+			return false
+		}
+		if err != nil {
+			return defaultYes
+		}
+		fmt.Fprintln(stdout, "Please answer yes or no.")
+	}
+}
+
+func installTools(plan installPlan, opts options, stdin io.Reader, stdout, stderr io.Writer) string {
+	return installToolsWithReader(plan, opts, bufio.NewReader(stdin), stdout, stderr)
+}
+
+func installToolsWithReader(plan installPlan, opts options, r *bufio.Reader, stdout, stderr io.Writer) string {
 	if opts.noTools {
 		fmt.Fprintln(stdout, "    Skipped Tailscale and Go checks (--no-tools).")
 		return ""
 	}
 	if opts.skipTailscale {
 		fmt.Fprintln(stdout, "    Skipped Tailscale (--skip-tailscale).")
+	} else if toolLookPath("tailscale", tailscaleCandidates(plan)...) != "" {
+		fmt.Fprintln(stdout, "    Tailscale is already installed.")
 	} else {
-		installTailscaleIfMissing(plan, stdout, stderr)
+		fmt.Fprintln(stdout, "==> Tailscale was not found on this computer.")
+		if promptYes(r, stdout, "Install Tailscale now?", true) {
+			installTailscaleFn(plan, stdout, stderr)
+		} else {
+			fmt.Fprintln(stdout, "    Skipped Tailscale.")
+		}
 	}
 	if opts.skipGo {
 		fmt.Fprintln(stdout, "    Skipped Go (--skip-go).")
 		return ""
 	}
-	return installGoIfMissing(plan, stdout, stderr)
+	if toolLookPath("go", goCandidates(plan)...) != "" {
+		fmt.Fprintln(stdout, "    Go is already installed.")
+		return ""
+	}
+	fmt.Fprintln(stdout, "==> Go was not found on this computer.")
+	if promptYes(r, stdout, "Install the Go toolchain now?", true) {
+		return installGoFn(plan, stdout, stderr)
+	}
+	fmt.Fprintln(stdout, "    Skipped Go.")
+	return ""
 }
 
 func findTool(name string, candidates ...string) string {

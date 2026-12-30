@@ -204,7 +204,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fmt.Fprintln(stdout, "It is also embedded in Tash: run 'tash terms' at any time.")
 	fmt.Fprintln(stdout)
 
-	if err := acceptTerms(opts.acceptTerms, stdin, stdout); err != nil {
+	// One shared buffered reader for every prompt so lines read ahead by one
+	// answer are never lost before the next question.
+	reader := bufio.NewReader(stdin)
+	if err := acceptTermsWithReader(opts.acceptTerms, reader, stdout); err != nil {
 		fmt.Fprintln(stdout, err.Error())
 		return 1
 	}
@@ -218,7 +221,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	// --- Optional tools: Tailscale and Go -----------------------------------
-	extraPath := installTools(plan, opts, stdout, stderr)
+	extraPath := installToolsWithReader(plan, opts, reader, stdout, stderr)
 
 	// --- Environment: TASH_HOME and PATH ------------------------------------
 	fmt.Fprintln(stdout)
@@ -261,12 +264,16 @@ func checkTargetStamp() error {
 }
 
 func acceptTerms(accepted bool, stdin io.Reader, stdout io.Writer) error {
+	return acceptTermsWithReader(accepted, bufio.NewReader(stdin), stdout)
+}
+
+func acceptTermsWithReader(accepted bool, r *bufio.Reader, stdout io.Writer) error {
 	if accepted {
 		fmt.Fprintln(stdout, "Terms accepted (--accept-terms).")
 		return nil
 	}
 	fmt.Fprint(stdout, "Do you accept the Tash Terms & Conditions? [y/N]: ")
-	line, err := bufio.NewReader(stdin).ReadString('\n')
+	line, err := r.ReadString('\n')
 	if err != nil && strings.TrimSpace(line) == "" {
 		return errTermsDeclined
 	}

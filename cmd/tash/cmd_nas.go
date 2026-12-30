@@ -6,10 +6,12 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"tash.dev/tash/internal/config"
+	"tash.dev/tash/internal/platform"
 	"tash.dev/tash/internal/tashnet"
 )
 
@@ -26,6 +28,10 @@ Commands:
   download <remote> <local> [--peer IP]           Download a file from the NAS
   mkdir <path> [--peer IP]                        Create a folder
   rm <path> [--recursive] [--yes] [--peer IP]     Delete a file or folder
+  backup [dest.zip] [--peer IP]                   Archive the NAS with SHA-256 manifest
+  restore <archive.zip> [--overwrite] [--yes]     Verify and restore a backup into the NAS
+  verify [--update] [--json]                      Check for corruption and update baseline
+  website [--dry-run] [--site URL]                Sync NAS details to your website account
   quota [SIZE] [--json]                           Show or change the allocation
   enable | disable [--json]                       Toggle sharing this device's NAS
 
@@ -54,6 +60,14 @@ func cmdNAS(args []string) int {
 		return nasMkdir(args[1:])
 	case "rm", "delete", "remove":
 		return nasRm(args[1:])
+	case "backup", "archive":
+		return nasBackup(args[1:])
+	case "restore", "import":
+		return nasRestore(args[1:])
+	case "verify", "check", "integrity":
+		return nasVerify(args[1:])
+	case "website", "account", "web":
+		return nasWebsite(args[1:])
 	case "quota", "size", "allocate":
 		return nasQuota(args[1:])
 	case "enable", "on":
@@ -511,5 +525,182 @@ func nasToggle(args []string, enabled bool) int {
 		return printJSON(map[string]any{"enabled": enabled, "config": path})
 	}
 	fmt.Printf("NAS sharing %s. Saved to %s\n", state, path)
+	return 0
+}
+
+func defaultNASBackupDir() string {
+	home := platform.HomeDir()
+	if strings.TrimSpace(home) == "" {
+		if h, err := os.UserHomeDir(); err == nil {
+			home = h
+		}
+	}
+	return filepath.Join(home, "Downloads", "TashNAS")
+}
+
+func nasBackup(args []string) int {
+	fs := flag.NewFlagSet("tash nas backup", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "Usage: tash nas backup [dest.zip] [--peer IP] [--port N] [--website] [--json] [--config PATH]")
+		fmt.Fprintln(os.Stderr, "")
+		fmt.Fprintln(os.Stderr, "Archive the whole NAS into a zip with a SHA-256 manifest. Restore it later with")
+		fmt.Fprintln(os.Stderr, "\"tash nas restore\" to detect corruption before anything is written.")
+		fmt.Fprintln(os.Stderr, "--website also uploads the backup's file list to your Tash website account.")
+	}
+	cfgPath := fs.String("config", "", "config file to use")
+	peer := fs.String("peer", "", "back up a peer's NAS instead of the local NAS")
+	port := fs.Int("port", 0, "peer agent port (default: config port)")
+	website := fs.Bool("website", false, "also sync the backup details to your website account")
+	asJSON := fs.Bool("json", false, "emit JSON")
+	if err := parseFlags(fs, args); err != nil {
+		return flagExit(err)
+	}
+	if fs.NArg() > 1 {
+		fmt.Fprintln(os.Stderr, "tash nas backup: provide at most one destination archive path")
+		return 2
+	}
+	cfg, _, err := loadConfig(*cfgPath, false)
+	if err != nil {
+		return nasFail("%v", err)
+	}
+	dest := ""
+	if fs.NArg() == 1 {
+		dest = fs.Arg(0)
+	} else {
+		dest = filepath.Join(defaultNASBackupDir(), "nas-backup-"+time.Now().Format("20060102-150405")+".zip")
+	}
+	if fi, statErr := os.Stat(dest); statErr == nil && fi.IsDir() {
+		dest = filepath.Join(dest, "nas-backup-"+time.Now().Format("20060102-150405")+".zip")
+	}
+	ip, p, key, rerr := nasRemote(cfg, *peer, *port)
+	if rerr != nil {
+		return nasFail("%v", rerr)
+	}
+	var res tashnet.NASBackupResult
+	if ip == "" {
+		res, err = tashnet.LocalNASBackup(cfg, dest)
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), tashnetNASUploadTimeout)
+		defer cancel()
+		res, err = tashnet.NASBackupPeer(ctx, ip, p, key, dest, 1500*time.Millisecond)
+	}
+	if err != nil {
+		return nasFail("%v", err)
+	}
+	if *website {
+		if werr := uploadNASWebInfo(cfg, *cfgPath, res, ""); werr != nil {
+			fmt.Fprintf(os.Stderr, "tash nas backup: website sync failed: %v\n", werr)
+			if !*asJSON {
+				fmt.Println("Backup saved locally; the website upload did not complete.")
+			}
+		} else if !*asJSON {
+			fmt.Println("Backup details synced to your website account.")
+		}
+	}
+	if *asJSON {
+		return printJSON(res)
+	}
+	fmt.Printf("NAS backup saved to %s\n", res.Archive)
+	fmt.Printf("  source   %s\n", res.Source)
+	fmt.Printf("  files    %d files · %d folders · %s\n", res.Files, res.Dirs, tashnet.FormatNASBytes(res.Bytes))
+	fmt.Printf("  manifest SHA-256 verified per file on restore\n")
+	return 0
+}
+
+func nasRestore(args []string) int {
+	fs := flag.NewFlagSet("tash nas restore", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "Usage: tash nas restore <archive.zip> [--overwrite] [--yes] [--json] [--config PATH]")
+		fmt.Fprintln(os.Stderr, "")
+		fmt.Fprintln(os.Stderr, "Verify a NAS backup archive against its SHA-256 manifest and restore it into")
+		fmt.Fprintln(os.Stderr, "the local NAS. Existing files are skipped unless --overwrite is given.")
+	}
+	cfgPath := fs.String("config", "", "config file to use")
+	overwrite := fs.Bool("overwrite", false, "replace files that already exist in the NAS")
+	yes := fs.Bool("yes", false, "skip the confirmation prompt")
+	asJSON := fs.Bool("json", false, "emit JSON")
+	if err := parseFlags(fs, args); err != nil {
+		return flagExit(err)
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "tash nas restore: provide the archive path")
+		return 2
+	}
+	cfg, _, err := loadConfig(*cfgPath, false)
+	if err != nil {
+		return nasFail("%v", err)
+	}
+	archive := fs.Arg(0)
+	verb := "Restore"
+	if *overwrite {
+		verb = "Restore (overwriting existing files)"
+	}
+	if !confirmPrompt(fmt.Sprintf("%s from %s into the local NAS?", verb, archive), *yes) {
+		fmt.Fprintln(os.Stderr, "Cancelled.")
+		return 1
+	}
+	res, err := tashnet.LocalNASRestore(cfg, archive, *overwrite)
+	if err != nil {
+		return nasFail("%v", err)
+	}
+	if *asJSON {
+		return printJSON(res)
+	}
+	fmt.Printf("Restored %d files (%s) into %s, skipped %d existing files.\n", res.Files, tashnet.FormatNASBytes(res.Bytes), cfg.NASDir(), res.Skipped)
+	if res.Verified {
+		fmt.Println("Archive checksums verified against the manifest before restoring.")
+	}
+	return 0
+}
+
+func nasVerify(args []string) int {
+	fs := flag.NewFlagSet("tash nas verify", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "Usage: tash nas verify [--update] [--json] [--config PATH]")
+		fmt.Fprintln(os.Stderr, "")
+		fmt.Fprintln(os.Stderr, "Check the local NAS for interrupted uploads, symlinks and checksum changes")
+		fmt.Fprintln(os.Stderr, "against the saved baseline. --update records the current files as the new baseline.")
+	}
+	cfgPath := fs.String("config", "", "config file to use")
+	update := fs.Bool("update", false, "record the current NAS contents as the integrity baseline")
+	asJSON := fs.Bool("json", false, "emit JSON")
+	if err := parseFlags(fs, args); err != nil {
+		return flagExit(err)
+	}
+	cfg, _, err := loadConfig(*cfgPath, false)
+	if err != nil {
+		return nasFail("%v", err)
+	}
+	report, err := tashnet.LocalNASVerify(cfg, *update)
+	if err != nil {
+		return nasFail("%v", err)
+	}
+	if *asJSON {
+		printJSON(report)
+		if !report.OK {
+			return 1
+		}
+		return 0
+	}
+	fmt.Printf("NAS integrity: %d files · %d folders · %s\n", report.Files, report.Dirs, tashnet.FormatNASBytes(report.Bytes))
+	if report.OK {
+		fmt.Println("OK — no corruption detected.")
+	} else {
+		fmt.Printf("Found %d issue(s):\n", len(report.Issues))
+		for _, is := range report.Issues {
+			fmt.Printf("  %-17s %s — %s\n", is.Kind, is.Path, is.Detail)
+		}
+	}
+	if *update {
+		fmt.Println("Integrity baseline updated.")
+	} else {
+		fmt.Println("Run `tash nas verify --update` to record the current state as the baseline.")
+	}
+	if !report.OK {
+		return 1
+	}
 	return 0
 }

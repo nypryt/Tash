@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -206,5 +208,74 @@ func TestUpsertProfileFile(t *testing.T) {
 	second, _ := os.ReadFile(rc)
 	if string(first) != string(second) {
 		t.Fatalf("profile changed on rerun:\n%s\n---\n%s", first, second)
+	}
+}
+
+func TestToolPromptsShareReaderAndRespectAnswers(t *testing.T) {
+	oldLook, oldTS, oldGo := toolLookPath, installTailscaleFn, installGoFn
+	defer func() { toolLookPath, installTailscaleFn, installGoFn = oldLook, oldTS, oldGo }()
+	toolLookPath = func(string, ...string) string { return "" }
+	calls := []string{}
+	installTailscaleFn = func(installPlan, io.Writer, io.Writer) { calls = append(calls, "tailscale") }
+	installGoFn = func(installPlan, io.Writer, io.Writer) string {
+		calls = append(calls, "go")
+		return "/tmp/go-bin"
+	}
+	plan := installPlan{goos: "linux", arch: "amd64", userHome: t.TempDir()}
+	var out strings.Builder
+	// Terms accept, then decline Tailscale, then accept Go: all read from one
+	// buffered stream passed through several prompts.
+	r := bufio.NewReader(strings.NewReader("y\nn\nyes\n"))
+	if err := acceptTermsWithReader(false, r, &out); err != nil {
+		t.Fatalf("terms: %v", err)
+	}
+	extra := installToolsWithReader(plan, options{}, r, &out, io.Discard)
+	if len(calls) != 1 || calls[0] != "go" {
+		t.Fatalf("calls = %v, want only go", calls)
+	}
+	if extra != "/tmp/go-bin" {
+		t.Fatalf("extra path = %q", extra)
+	}
+	if !strings.Contains(out.String(), "Install Tailscale now? [Y/n]") || !strings.Contains(out.String(), "Install the Go toolchain now? [Y/n]") {
+		t.Fatalf("prompts missing:\n%s", out.String())
+	}
+	// Skip flags suppress prompts and installs entirely.
+	calls = nil
+	out.Reset()
+	r = bufio.NewReader(strings.NewReader(""))
+	installToolsWithReader(plan, options{skipTailscale: true, skipGo: true}, r, &out, io.Discard)
+	if len(calls) != 0 || !strings.Contains(out.String(), "Skipped Tailscale (--skip-tailscale)") || !strings.Contains(out.String(), "Skipped Go (--skip-go)") {
+		t.Fatalf("skip flags not honored: calls=%v out=%s", calls, out.String())
+	}
+	// Already-installed tools are reported without prompting.
+	toolLookPath = func(string, ...string) string { return "/usr/bin/tool" }
+	out.Reset()
+	r = bufio.NewReader(strings.NewReader(""))
+	installToolsWithReader(plan, options{}, r, &out, io.Discard)
+	if strings.Contains(out.String(), "Install") || !strings.Contains(out.String(), "already installed") {
+		t.Fatalf("installed tools should not prompt:\n%s", out.String())
+	}
+}
+
+func TestPromptYesDefaultsAndReprompts(t *testing.T) {
+	cases := []struct {
+		in   string
+		def  bool
+		want bool
+	}{
+		{"", true, true},
+		{"", false, false},
+		{"\n", true, true},
+		{"\n", false, false},
+		{"no\n", true, false},
+		{"maybe\nn\n", true, false},
+		{"maybe\ny\n", false, true},
+	}
+	for _, tc := range cases {
+		var out strings.Builder
+		got := promptYes(bufio.NewReader(strings.NewReader(tc.in)), &out, "Install?", tc.def)
+		if got != tc.want {
+			t.Errorf("promptYes(%q, %v) = %v, want %v", tc.in, tc.def, got, tc.want)
+		}
 	}
 }

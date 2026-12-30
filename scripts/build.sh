@@ -155,6 +155,20 @@ for target in "${targets[@]}"; do
   fi
   echo "==> portable ${target} -> ${archive}"
   generated+=("$archive")
+
+  # macOS disk image: package the darwin binary into a ZAAP .dmg.
+  if [ "$goos" = "darwin" ]; then
+    dmg_name="Tash-${VERSION}-darwin-${arch}.dmg"
+    dmg_out="dist/${dmg_name}"
+    echo "==> dmg ${target} -> ${dmg_out}"
+    env CGO_ENABLED=0 "$GO" run ./scripts/zaap \
+      -binary="$out" -arch="$arch" -out="$dmg_out" -version="$VERSION" -docs=.
+    if [ ! -f "$dmg_out" ]; then
+      echo "build.sh: DMG output missing for ${target}: ${dmg_out}" >&2
+      exit 1
+    fi
+    generated+=("$dmg_out")
+  fi
 done
 
 # Write checksums for every artifact produced by this build.

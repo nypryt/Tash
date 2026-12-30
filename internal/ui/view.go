@@ -61,10 +61,10 @@ func (a *App) view() string {
 	if a.width < 64 || a.height < 16 {
 		return a.renderTooSmall()
 	}
-	if a.active == PageAbout && a.aboutEgg && a.overlay == overlayNone {
-		// Full-screen About easter egg: flowing 01010 stream plus big TASH art.
+	if a.active == PageAbout && a.aboutLogo && a.overlay == overlayNone {
+		// Full-screen About Logo view: cmatrix-style themed rain plus TASH art.
 		w := a.layoutWidth()
-		return strings.Join(a.aboutEggLines(w, a.height), "\n")
+		return strings.Join(a.aboutLogoLines(w, a.height), "\n")
 	}
 	w := a.layoutWidth()
 	header := a.renderHeader(w)
@@ -369,11 +369,18 @@ func (a *App) footerHintPairs() []string {
 
 func (a *App) pageHintPairs() []string {
 	key := func(action string) string { return config.KeyLabel(a.cfg.Key(action)) }
+	if m, ok := a.pluginModuleAt(a.active); ok {
+		tabs := a.moduleTabsFor(m)
+		if len(tabs) > 1 {
+			return []string{"←→", "tabs", "↑↓", "scroll", "o", "run plugin", "esc", "plugins", "?", "help"}
+		}
+		return []string{"↑↓", "scroll", "o", "run plugin", "esc", "plugins", "?", "help"}
+	}
 	switch a.active {
 	case PageDeck:
 		return []string{
 			"c", "catalog", "d", "docker", "n", "network", "m", "map",
-			"s", "settings", "p", "plugins", ":", "commands", "?", "help",
+			"s", "settings", "p", "plugins", "!", "alerts", ":", "commands", "?", "help",
 		}
 	case PageNetwork:
 		return []string{
@@ -402,16 +409,23 @@ func (a *App) pageHintPairs() []string {
 		}
 	case PageNAS:
 		return []string{
-			"↑↓", "select", "enter", "open / download", "backspace", "up",
+			"↑↓", "select", "enter", "open", "backspace", "up",
 			key("nas_upload"), "upload", key("nas_newdir"), "folder",
-			key("nas_open"), "open local", key("nas_delete"), "delete",
+			key("nas_open"), "preview", key("nas_download"), "download", key("nas_delete"), "delete",
+			key("nas_backup"), "backup", key("nas_verify"), "verify", key("nas_website"), "website",
 			key("nas_device"), "device", key("nas_quota"), "quota",
 			key("nas_toggle"), "enable / disable",
 		}
 	case PagePlugins:
+		if a.pluginCatalogMode {
+			return []string{
+				"↑↓", "select", "c / esc", "local plugins", "i", "install / update",
+				"x", "remove", "R", "refresh catalog", "enter", "install", "n", "sample",
+			}
+		}
 		return []string{
 			"↑↓", "select", "space", "enable", "o", "run now",
-			"n", "sample", "R", "reload", "enter", "details",
+			"c", "plugin catalog", "x", "remove", "n", "sample", "R", "reload", "enter", "details",
 		}
 	case PageSettings:
 		return []string{
@@ -420,7 +434,7 @@ func (a *App) pageHintPairs() []string {
 		}
 	case PageAbout:
 		return []string{
-			"o", "website", "s", "site source", "d", "docs", "l", "terms", "`", "easter egg", "?", "help",
+			"o", "website", "s", "site source", "d", "docs", "l", "terms", "`", "Logo", "?", "help",
 		}
 	}
 	return nil
@@ -511,6 +525,9 @@ func (a *App) renderFooterLines(width int) []string {
 func (a *App) renderMain(width, height int) []string {
 	if a.overlay != overlayNone {
 		return a.renderOverlayView(width, height)
+	}
+	if m, ok := a.pluginModuleAt(a.active); ok {
+		return fitViewLines(a.viewPluginModule(m, width, height), width, height)
 	}
 	var lines []string
 	switch a.active {

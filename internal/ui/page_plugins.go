@@ -93,9 +93,14 @@ func (a *App) pluginRowRight(st plugins.PluginStatus) string {
 // Updating -------------------------------------------------------------------
 
 func (a *App) updatePlugins(key string) tea.Cmd {
+	if a.pluginCatalogMode {
+		return a.updatePluginCatalog(key)
+	}
 	statuses := a.pluginStatuses()
 	n := len(statuses)
 	switch key {
+	case "c":
+		return a.togglePluginCatalogMode()
 	case "up", "k":
 		if n > 0 {
 			a.pluginCursor = (clampInt(a.pluginCursor, 0, n-1) - 1 + n) % n
@@ -140,7 +145,13 @@ func (a *App) updatePlugins(key string) tea.Cmd {
 	case "n":
 		return a.createSamplePlugin()
 	case "R":
-		return a.reloadPlugins()
+		cmd := a.reloadPlugins()
+		if a.pluginCatalogLoaded {
+			return tea.Batch(cmd, a.refreshPluginCatalog())
+		}
+		return cmd
+	case "x":
+		return a.removePlugin(st.ID)
 	case "enter":
 		a.openPluginDetail(st)
 		return nil
@@ -170,6 +181,10 @@ func (a *App) runSelectedPlugin() tea.Cmd {
 	if !ok {
 		return a.setToast("No plugin selected — press n to create a sample plugin")
 	}
+	return a.runPluginStatus(st)
+}
+
+func (a *App) runPluginStatus(st plugins.PluginStatus) tea.Cmd {
 	if st.Broken {
 		return a.setToast("Plugin " + st.ID + " is invalid — " + st.Last.Error)
 	}
@@ -206,6 +221,7 @@ func (a *App) runSelectedPlugin() tea.Cmd {
 	id, name := st.ID, st.Name
 	ctx := a.ctx
 	m := a.plugins
+	a.syncPluginCatalogApps()
 	toast := a.setToast("Running plugin " + name + "…")
 	run := func() tea.Msg {
 		res, err := m.RunNow(ctx, id)
@@ -238,6 +254,7 @@ func (a *App) reloadPlugins() tea.Cmd {
 	if err := a.plugins.Reload(); err != nil {
 		return a.setToast("Reload failed: " + err.Error())
 	}
+	a.syncPluginCatalogApps()
 	a.clampCursors()
 	n := len(a.pluginStatuses())
 	text := a.setToast(fmt.Sprintf("Plugins rescanned — %s found", plural(n, "plugin", "plugins")))
@@ -374,8 +391,10 @@ func (a *App) pluginListPanel(w, totalH int) []string {
 			body = append(body, fg(p.Muted).Render(l))
 		}
 		body = append(body, "")
+		body = append(body, boldFG(p.Secondary).Render("Looking for the plugin catalog?")+" "+fg(p.Text).Render("Press c to browse downloadable plugins from github.com/"+plugins.CatalogRepo+" (only valid plugin.json entries are shown)."))
+		body = append(body, "")
 		body = append(body, a.dotLine("ok", "The sample shows the current time and is a good starting point."))
-		return a.box("Plugins", "none installed", w, true, fitLines(body, bodyH), bodyH)
+		return a.box("Plugins · Local", "none installed · c for catalog", w, true, fitLines(body, bodyH), bodyH)
 	}
 
 	// Prefix: folder + table header when there is room.
@@ -396,7 +415,7 @@ func (a *App) pluginListPanel(w, totalH int) []string {
 	for i := start; i < end; i++ {
 		body = append(body, a.pluginRow(statuses[i], inner, i == cur))
 	}
-	return a.box("Plugins", meta, w, true, fitLines(body, bodyH), bodyH)
+	return a.box("Plugins · Local", meta+" · c catalog", w, true, fitLines(body, bodyH), bodyH)
 }
 
 func (a *App) pluginSidePanel(w, totalH int) []string {
@@ -501,6 +520,9 @@ func (a *App) pluginSidePanel(w, totalH int) []string {
 }
 
 func (a *App) viewPlugins(width, height int) []string {
+	if a.pluginCatalogMode {
+		return a.viewPluginCatalog(width, height)
+	}
 	sideW := 0
 	listW := width
 	if width >= 96 {
@@ -555,6 +577,15 @@ func (a *App) openPluginDetail(st plugins.PluginStatus) {
 		statusLine += fg(p.Muted).Render(fmt.Sprintf("  last run %s in %d ms", relTime(st.Last.At, a.now), st.Last.DurationMS))
 	}
 	add(statusLine)
+
+	if extLines := extensionSummaryLines(st, inner); len(extLines) > 0 {
+		section("EXTENSIONS")
+		for _, line := range extLines {
+			for _, wl := range wrapText(line, maxInt(10, inner-4)) {
+				add("  " + fg(p.Text).Render(wl))
+			}
+		}
+	}
 
 	section("MANIFEST")
 	kv("ID", st.ID)

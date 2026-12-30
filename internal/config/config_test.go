@@ -709,9 +709,9 @@ func TestValidateKeymapCanonicalAliases(t *testing.T) {
 		t.Errorf("help = %q, want backspace", got)
 	}
 	c.Keymap = map[string]string{
-		"quit":  "alt+up",
+		"quit":   "alt+up",
 		"search": "/",
-		"theme": "ctrl+c",
+		"theme":  "ctrl+c",
 	}
 	c.Validate()
 	if got := c.Key("quit"); got != "alt+up" {
@@ -719,5 +719,74 @@ func TestValidateKeymapCanonicalAliases(t *testing.T) {
 	}
 	if got := c.Key("theme"); got != "t" {
 		t.Errorf("ctrl+c should be rejected, theme = %q", got)
+	}
+}
+
+func TestFutureConfigFieldsSurviveDowngradeSave(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	future := `{
+  "version": 99,
+  "theme": "rainbow",
+  "future_top": {"keep": [1, 2, 3]},
+  "deck": {"order": ["system"], "show_status": true, "future_card": "yes"},
+  "tashnet": {"port": 47821, "future_transport": "quic"},
+  "web_term": {"enabled": false, "port": 9090, "future_tls": true}
+}`
+	if err := os.WriteFile(path, []byte(future), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Version != 99 {
+		t.Fatalf("future schema version was lowered to %d", cfg.Version)
+	}
+	cfg.Theme = "nord"
+	if err := SaveTo(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := got["future_top"]; !ok || v == nil {
+		t.Fatalf("unknown top-level field lost: %s", raw)
+	}
+	if got["version"].(float64) != 99 || got["theme"] != "nord" {
+		t.Fatalf("known values not preserved/updated: %s", raw)
+	}
+	if deck, ok := got["deck"].(map[string]any); !ok || deck["future_card"] != "yes" || deck["show_status"] != true {
+		t.Fatalf("unknown deck field lost: %s", raw)
+	}
+	if tn, ok := got["tashnet"].(map[string]any); !ok || tn["future_transport"] != "quic" {
+		t.Fatalf("unknown tashnet field lost: %s", raw)
+	}
+	if wt, ok := got["web_term"].(map[string]any); !ok || wt["future_tls"] != true {
+		t.Fatalf("unknown web_term field lost: %s", raw)
+	}
+	// A known omitted field must not be resurrected from the old file.
+	data, _ := os.ReadFile(path)
+	if strings.Contains(string(data), "clock_timezone") {
+		t.Fatalf("unexpected stale field: %s", data)
+	}
+}
+
+func TestWebTermAndStatusDefaults(t *testing.T) {
+	c := Default()
+	c.Validate()
+	if c.WebTerm.Port != DefaultWebTermPort || c.WebTerm.Enabled {
+		t.Fatalf("unexpected webterm defaults: %+v", c.WebTerm)
+	}
+	if !c.CardEnabled("status") || !c.Deck.ShowStatus {
+		t.Fatal("status deck card should be enabled by default")
+	}
+	if c.WebTerm.Port == 0 {
+		t.Fatal("webterm port must default")
 	}
 }

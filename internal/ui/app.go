@@ -111,6 +111,7 @@ type App struct {
 	agent          *tashnet.Controller
 	agentBusy      bool
 	agentAutoTried bool
+	webterm        *webtermController
 	ctx            context.Context
 	cancel         context.CancelFunc
 
@@ -146,7 +147,21 @@ type App struct {
 	nasTarget  int
 	nasPeerKey string
 
-	pluginCursor int
+	pluginCursor       int
+	pluginModuleTab    map[string]int
+	pluginModuleScroll int
+
+	pluginCatalogMode    bool
+	pluginCatalog        []plugins.CatalogEntry
+	pluginCatalogLoaded  bool
+	pluginCatalogBusy    bool
+	pluginCatalogErr     string
+	pluginCatalogCursor  int
+	pluginCatalogInstall map[string]bool
+
+	// extraAlerts retains out-of-band alerts (NAS integrity failures, service
+	// shutdown transitions) between snapshot refreshes.
+	extraAlerts []snapshot.Alert
 
 	settingsCursor int
 
@@ -174,7 +189,7 @@ type App struct {
 	detailScroll  int
 	detailDim     bool
 
-	aboutEgg bool
+	aboutLogo bool
 
 	toast    string
 	toastSeq int
@@ -191,17 +206,22 @@ func NewApp(cfg config.Config, cfgPath string, demoMode bool) *App {
 		width: 120, height: 36,
 		active: PageDeck,
 		ctx:    ctx, cancel: cancel,
-		installs:    map[string]installState{},
-		demoInstall: map[string]bool{},
-		pluginBusy:  map[string]bool{},
-		now:         time.Now(),
+		installs:             map[string]installState{},
+		demoInstall:          map[string]bool{},
+		pluginBusy:           map[string]bool{},
+		pluginModuleTab:      map[string]int{},
+		pluginCatalogInstall: map[string]bool{},
+		now:                  time.Now(),
 	}
 	a.catalog, _ = catalog.Load()
 	a.plugins = plugins.NewManager(cfg)
+	a.syncPluginCatalogApps()
 	a.agent = tashnet.NewController()
+	a.webterm = newWebtermController()
 	a.collector = &snapshot.Collector{Cfg: cfg, Plugins: a.plugins, Agent: a.agent}
 	if a.demo {
 		a.snap = demo.Snapshot(a.now)
+		a.snap.Alerts = snapshot.CurrentAlerts(a.snap)
 		a.seedDemoHistory()
 	} else {
 		a.collecting = true
@@ -214,6 +234,9 @@ func NewApp(cfg config.Config, cfgPath string, demoMode bool) *App {
 func Run(cfg config.Config, cfgPath string, demoMode bool) error {
 	a := NewApp(cfg, cfgPath, demoMode)
 	defer func() {
+		if a.webterm != nil {
+			_ = a.webterm.Stop()
+		}
 		if a.agent != nil && a.agent.Running() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			_ = a.agent.Stop(ctx)
@@ -245,6 +268,23 @@ func (a *App) seedDemoHistory() {
 
 func (a *App) navItems() []NavItem {
 	var out []NavItem
+	ext := a.pluginExtensions()
+	removed := map[string]bool{}
+	for _, id := range ext.RemovedModules {
+		removed[id] = true
+	}
+	if removed["tailscale"] && removed["tashnet"] {
+		removed["network"] = true
+	}
+	// Renames for the built-in modules are looked up from the extension set.
+	label := func(p Page, module string) string {
+		if module != "" {
+			if n := strings.TrimSpace(ext.ModuleRenames[module]); n != "" {
+				return n
+			}
+		}
+		return pageTitles[p]
+	}
 	add := func(p Page) {
 		icon := pageIcons[p][0]
 		if !a.cfg.UseUnicode {
@@ -253,29 +293,52 @@ func (a *App) navItems() []NavItem {
 		// Numbers are contiguous across the pages that are actually visible,
 		// so disabling a module renumbers the navigation (and digit keys) to
 		// match what is on screen.
-		out = append(out, NavItem{Page: p, Label: pageTitles[p], Icon: icon, Num: len(out) + 1})
+		out = append(out, NavItem{Page: p, Label: a.pageTitleFor(p), Icon: icon, Num: len(out) + 1})
 	}
 	add(PageDeck)
-	if a.cfg.Modules.Tailscale || a.cfg.Modules.Tashnet {
-		add(PageNetwork)
+	if (a.cfg.Modules.Tailscale || a.cfg.Modules.Tashnet) && !removed["network"] && !(removed["tailscale"] && removed["tashnet"]) {
+		out = append(out, NavItem{Page: PageNetwork, Label: label(PageNetwork, "tailscale"), Icon: func() string {
+			if a.cfg.UseUnicode {
+				return pageIcons[PageNetwork][0]
+			}
+			return pageIcons[PageNetwork][1]
+		}(), Num: len(out) + 1})
 	}
-	if a.cfg.Modules.Docker {
+	if a.cfg.Modules.Docker && !removed["docker"] {
 		add(PageDocker)
 	}
-	if a.cfg.Modules.PiHole {
+	if a.cfg.Modules.PiHole && !removed["pihole"] {
 		add(PagePiHole)
 	}
-	if a.cfg.Modules.Catalog {
+	if a.cfg.Modules.Catalog && !removed["catalog"] {
 		add(PageCatalog)
 	}
-	if a.cfg.Modules.Map && a.cfg.Modules.Tailscale {
+	if a.cfg.Modules.Map && a.cfg.Modules.Tailscale && !removed["map"] {
 		add(PageMap)
 	}
-	if a.cfg.Modules.NAS {
+	if a.cfg.Modules.NAS && !removed["nas"] {
 		add(PageNAS)
 	}
-	if a.cfg.Modules.Plugins {
+	if a.cfg.Modules.Plugins && !removed["plugins"] {
 		add(PagePlugins)
+	}
+	// Modules added by plugins become extra navigation pages. The page ID is
+	// based on the module's index among plugin modules, matching pluginModuleAt.
+	for i, m := range a.pluginModules() {
+		icon := strings.TrimSpace(m.Icon)
+		if icon == "" {
+			if a.cfg.UseUnicode {
+				icon = "◆"
+			} else {
+				icon = "*"
+			}
+		}
+		out = append(out, NavItem{
+			Page:  PagePluginModuleBase + Page(i),
+			Label: m.Name,
+			Icon:  icon,
+			Num:   len(out) + 1,
+		})
 	}
 	add(PageSettings)
 	add(PageAbout)
@@ -320,9 +383,12 @@ func (a *App) gotoPage(p Page) tea.Cmd {
 	if !a.navHas(p) {
 		return a.setToast(pageTitles[p] + " is hidden — enable it in Settings")
 	}
+	if a.active != p {
+		a.pluginModuleScroll = 0
+	}
 	a.active = p
 	if p != PageAbout {
-		a.aboutEgg = false
+		a.aboutLogo = false
 	}
 	if p == PageMap {
 		a.mapManual = false
@@ -359,6 +425,7 @@ func (a *App) applyConfig() {
 	if a.plugins != nil {
 		a.plugins.SetConfig(a.cfg)
 	}
+	a.syncPluginCatalogApps()
 	a.ensureActive()
 	a.clampCursors()
 }
@@ -442,6 +509,19 @@ type pluginSampleMsg struct {
 	created bool
 	err     error
 }
+type pluginCatalogMsg struct {
+	entries []plugins.CatalogEntry
+	err     error
+}
+type pluginCatalogInstallMsg struct {
+	id  string
+	mf  plugins.Manifest
+	err error
+}
+type pluginRemoveMsg struct {
+	id  string
+	err error
+}
 type sendDoneMsg struct {
 	kind   string
 	target string
@@ -463,11 +543,18 @@ func (a *App) Init() tea.Cmd {
 		a.collecting = true
 		cmds = append(cmds, a.collectCmd())
 	}
+	if cmd := a.webtermAutoStart(); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
 	return tea.Batch(cmds...)
 }
 
 func (a *App) tickCmd() tea.Cmd {
-	return tea.Tick(time.Second, func(t time.Time) tea.Msg { return clockMsg(t) })
+	delay := time.Second
+	if a.active == PageAbout && a.aboutLogo && a.cfg.Animations {
+		delay = 90 * time.Millisecond
+	}
+	return tea.Tick(delay, func(t time.Time) tea.Msg { return clockMsg(t) })
 }
 
 func (a *App) collectCmd() tea.Cmd {
@@ -508,7 +595,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.now = t
 		a.frame++
 		if a.demo {
+			prevAlerts := a.snap.Alerts
 			a.snap = demo.Snapshot(t)
+			a.snap.Alerts = snapshot.MergeAlerts(snapshot.CurrentAlerts(a.snap), prevAlerts, 16)
 			a.hist.Push(a.snap)
 			return a, a.tickCmd()
 		}
@@ -527,6 +616,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case snapshotMsg:
+		prev := a.snap
+		transitions := snapshot.DetectAlerts(prev, msg.snap, a.cfg)
 		a.snap = msg.snap
 		a.hist.Push(a.snap)
 		a.collecting = false
@@ -534,8 +625,18 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.snap.At.IsZero() {
 			a.snap.At = a.now
 		}
+		// Keep NAS/other out-of-band alerts alongside fresh snapshot alerts.
+		combined := snapshot.MergeAlerts(append(append([]snapshot.Alert(nil), a.snap.Alerts...), transitions...), a.extraAlerts, 24)
+		a.snap.Alerts = combined
+		a.extraAlerts = combined
 		a.clampCursors()
 		var cmds []tea.Cmd
+		for _, al := range transitions {
+			if al.Severity == "err" {
+				cmds = append(cmds, a.setToast("Alert: "+al.Title))
+				break
+			}
+		}
 		if a.dirty {
 			a.dirty = false
 			a.collecting = true
@@ -669,6 +770,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.res.Error != "" {
 			return a, a.setToast("Plugin error: " + msg.res.Error)
 		}
+		a.syncPluginCatalogApps()
 		cmds := []tea.Cmd{a.setToast(fmt.Sprintf("Ran plugin %s (%d ms)", msg.id, msg.res.DurationMS))}
 		cmds = append(cmds, a.requestRefresh(false))
 		return a, tea.Batch(cmds...)
@@ -680,8 +782,48 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !msg.created {
 			return a, a.setToast("Sample plugin already exists at " + msg.dir)
 		}
+		a.syncPluginCatalogApps()
 		cmds := []tea.Cmd{a.setToast("Sample plugin created in " + msg.dir)}
 		cmds = append(cmds, a.requestRefresh(false))
+		return a, tea.Batch(cmds...)
+
+	case pluginCatalogMsg:
+		a.pluginCatalogBusy = false
+		a.pluginCatalogLoaded = msg.err == nil
+		a.pluginCatalogErr = ""
+		if msg.err != nil {
+			a.pluginCatalogErr = msg.err.Error()
+			return a, a.setToast("Plugin catalog failed: " + msg.err.Error())
+		}
+		a.pluginCatalog = msg.entries
+		a.clampCursors()
+		if len(msg.entries) == 0 {
+			return a, a.setToast("Plugin catalog has no valid downloadable plugins yet")
+		}
+		return a, a.setToast(fmt.Sprintf("Plugin catalog: %s from github.com/%s", plural(len(msg.entries), "valid plugin", "valid plugins"), plugins.CatalogRepo))
+
+	case pluginCatalogInstallMsg:
+		delete(a.pluginCatalogInstall, msg.id)
+		if msg.err != nil {
+			return a, a.setToast("Install failed: " + msg.err.Error())
+		}
+		a.syncPluginCatalogApps()
+		cmds := []tea.Cmd{a.setToast("Installed plugin " + msg.mf.Name + " (" + msg.mf.ID + ")")}
+		cmds = append(cmds, a.refreshPluginCatalog(), a.requestRefresh(false))
+		return a, tea.Batch(cmds...)
+
+	case pluginRemoveMsg:
+		if msg.err != nil {
+			return a, a.setToast("Remove failed: " + msg.err.Error())
+		}
+		a.syncPluginCatalogApps()
+		a.ensureActive()
+		a.clampCursors()
+		cmds := []tea.Cmd{a.setToast("Removed plugin " + msg.id)}
+		cmds = append(cmds, a.requestRefresh(false))
+		if a.pluginCatalogMode {
+			cmds = append(cmds, a.refreshPluginCatalog())
+		}
 		return a, tea.Batch(cmds...)
 
 	case sendDoneMsg:
@@ -709,6 +851,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds := []tea.Cmd{a.setToast("Tashnet agent stopped")}
 		cmds = append(cmds, a.requestRefresh(false))
 		return a, tea.Batch(cmds...)
+
+	case webtermDoneMsg:
+		return a, a.updateWebTerm(msg)
 
 	case nasLoadedMsg:
 		// A response for an older request must not clear the busy flag of a
@@ -779,6 +924,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, nil
 
+	case nasBackupDoneMsg:
+		return a, a.handleNASBackupDone(msg)
+
+	case nasVerifyDoneMsg:
+		return a, a.handleNASVerifyDone(msg)
+
+	case nasWebsiteDoneMsg:
+		return a, a.handleNASWebsiteDone(msg)
+
 	case updateCheckMsg:
 		return a, a.handleUpdateCheck(msg)
 
@@ -825,6 +979,7 @@ func (a *App) clampCursors() {
 	a.nasClamp()
 	statuses := a.pluginStatuses()
 	a.pluginCursor = clampInt(a.pluginCursor, 0, maxInt(0, len(statuses)-1))
+	a.pluginCatalogCursor = clampInt(a.pluginCatalogCursor, 0, maxInt(0, len(a.pluginCatalog)-1))
 	rows := a.settingItems()
 	sel := a.settingSelectableIndices(rows)
 	a.settingsCursor = clampInt(a.settingsCursor, 0, maxInt(0, len(sel)-1))
@@ -850,7 +1005,7 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	// Global actions always win so every rebindable key works everywhere,
 	// including digits, arrows and keys that pages also use.
-	globalActions := []string{"quit", "help", "palette", "search", "refresh", "theme", "nav_next", "nav_prev"}
+	globalActions := []string{"quit", "help", "palette", "search", "alerts", "refresh", "theme", "nav_next", "nav_prev"}
 	for _, id := range globalActions {
 		if keyMatches(a.cfg.Key(id), key) {
 			return a, a.runGlobalAction(id)
@@ -882,6 +1037,9 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	var cmd tea.Cmd
+	if m, ok := a.pluginModuleAt(a.active); ok {
+		return a, a.updatePluginModule(msg, m)
+	}
 	switch a.active {
 	case PageDeck:
 		cmd = a.updateDeck(key)
@@ -943,6 +1101,9 @@ func (a *App) runGlobalAction(id string) tea.Cmd {
 		return nil
 	case "search":
 		a.openSearch()
+		return nil
+	case "alerts":
+		a.openAlerts()
 		return nil
 	case "refresh":
 		return a.requestRefresh(true)
@@ -1235,6 +1396,7 @@ var paletteCommands = []commandItem{
 	{"plugin run", "Run the selected plugin now"},
 	{"plugin sample", "Create the sample plugin"},
 	{"plugin reload", "Rescan the plugins folder"},
+	{"alerts", "Show alerts and recent failures"},
 	{"check update", "Check GitHub for the latest Tash version and download source"},
 	{"beta release", "Toggle the beta release channel (preview branch)"},
 	{"help", "Show keyboard shortcuts and help"},
@@ -1324,6 +1486,9 @@ func (a *App) runCommand(id string) tea.Cmd {
 		return a.createSamplePlugin()
 	case "plugin reload":
 		return a.reloadPlugins()
+	case "alerts":
+		a.openAlerts()
+		return nil
 	case "check update":
 		return a.checkForUpdate()
 	case "beta release":
@@ -1403,6 +1568,48 @@ func (a *App) commitPrompt(action, value string) tea.Cmd {
 			label = "system"
 		}
 		return a.settingsChanged("Clock timezone: " + label)
+	case action == "set_plugin_dir":
+		dir := strings.TrimSpace(value)
+		dir = strings.Trim(dir, `"'`)
+		if a.cfg.Plugins.Directory == dir {
+			return a.setToast("Plugins folder unchanged")
+		}
+		a.cfg.Plugins.Directory = dir
+		a.applyConfig()
+		a.clampCursors()
+		label := dir
+		if label == "" {
+			label = "default"
+		}
+		cmd := a.settingsChanged("Plugins folder: " + label)
+		if a.cfg.Modules.Plugins {
+			cmd = tea.Batch(cmd, a.requestRefresh(false))
+		}
+		return cmd
+	case strings.HasPrefix(action, "plugin_setting:"):
+		id := strings.TrimPrefix(action, "plugin_setting:")
+		pid, sid, ok := parsePluginSettingID(id)
+		if !ok {
+			return nil
+		}
+		spec, _, found := a.pluginSettingSpec(pid, sid)
+		if !found {
+			return a.setToast("This plugin setting is no longer available")
+		}
+		raw, err := plugins.ParseSettingValue(spec, value)
+		if err != nil {
+			return a.setToast("Invalid " + spec.DisplayName() + ": " + err.Error())
+		}
+		if err := plugins.SetPluginSetting(&a.cfg, pid, spec, raw); err != nil {
+			return a.setToast(err.Error())
+		}
+		label := "cleared"
+		if spec.Type != "password" {
+			label = formatPluginSettingValue(raw)
+		} else if s, _ := raw.(string); s != "" {
+			label = "updated"
+		}
+		return tea.Batch(a.settingsChanged(spec.DisplayName()+": "+label), a.requestRefresh(false))
 	case strings.HasPrefix(action, "set_key:"):
 		id := strings.TrimPrefix(action, "set_key:")
 		ka, ok := config.KeyActionByID(id)
