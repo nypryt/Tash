@@ -1407,7 +1407,7 @@ var paletteCommands = []commandItem{
 	{"plugin sample", "Create the sample plugin"},
 	{"plugin reload", "Rescan the plugins folder"},
 	{"alerts", "Show alerts and recent failures"},
-	{"check update", "Check GitHub for the latest Tash version and download source"},
+	{"check update", "Check GitHub for the latest Tash version and install it"},
 	{"beta release", "Toggle the beta release channel (preview branch)"},
 	{"help", "Show keyboard shortcuts and help"},
 	{"quit", "Quit Tash"},

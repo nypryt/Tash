@@ -210,7 +210,7 @@ The Pi-hole object is serialized as `pihole` (`url`, `api_token`, `password`, `t
 | `pihole` | object | empty URL, 5 s timeout | Pi-hole dashboard connection: `url` (web root, e.g. `http://pi.hole`), `api_token` (legacy v5 token), `password` (v6 admin/app password; falls back to `api_token`), `timeout_seconds` (clamped 1–30). See below. |
 | `plugins` | object | see defaults | Plugin folder, timeout and auto-run; see below. |
 | `web_term` | object | `enabled:false`, `port:9090` | Browser terminal over Tailscale. `enabled` persists the Settings toggle; `port` is clamped 1024–65535; optional `addr` pins an explicit listen address. See below. |
-| `beta_release` | bool | `false` | Use the `preview` branch for update checks/downloads, with the beta warning shown in Settings. Omitted when false. |
+| `beta_release` | bool | `false` | Use the `preview` branch for update checks/self-installs, with the beta warning shown in Settings. Omitted when false. |
 | `locations` | object | `{}` | Manual map locations keyed by device name, MagicDNS name, Tailscale ID or IP. |
 | `disabled_plugins` | array | `[]` | Plugin IDs that are disabled. The Plugins page and Settings update this list. |
 | `plugin_config` | object | `{}` | Arbitrary per-plugin JSON passed to the plugin on stdin as `config`. |
@@ -475,7 +475,7 @@ Settings writes `config.json` immediately after every change. Sections and actio
 - **Tashnet** — key, device name, agent port, auto-discovery, location sharing, allow SSH, start/stop agent, generate key, join steps.
 - **Pi-hole** — URL, API token (v5), password (v6).
 - **Plugins** — auto-run, default timeout, folder, create sample, rescan, open folder, plugin settings (text/bool/choice/number/password) and plugin card toggles.
-- **Updates** — Beta release channel, check for update, Download / downgrade version.
+- **Updates** — Beta release channel, check for update (downloads, verifies and installs Tash itself; restart to use it), Install / downgrade version.
 - **Key Bindings** — rebind every action except `Ctrl+C` (quit, help, palette, search, alerts, refresh, theme, navigation, NAS, Pi-hole). Press `Enter` and type a single key, a key name (`space`, `tab`, `shift+tab`, `ctrl+k`, …), or press the key combination itself.
 - **Config & Data** — save now, back up, open config folder, reset settings.
 

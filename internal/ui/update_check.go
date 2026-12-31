@@ -12,45 +12,41 @@ import (
 )
 
 // updateCheckMsg is delivered when a background update check (and optional
-// source download) finishes.
+// self-install) finishes.
 type updateCheckMsg struct {
-	info update.Info
-	path string
-	err  error
+	info   update.Info
+	result update.Result
+	err    error
 }
 
 // updateTargetMsg is delivered when an explicit version or ref (including an
-// older release for a downgrade) has been resolved and downloaded.
+// older release for a downgrade) has been resolved and installed.
 type updateTargetMsg struct {
-	input     string
-	ref       string
-	version   string
-	path      string
-	compare   int
-	downloads bool
-	err       error
+	input   string
+	ref     string
+	version string
+	path    string
+	compare int
+	result  update.Result
+	err     error
 }
 
-// Test seams for update checks and downloads.
+// Test seams for update checks and self-installs.
 var (
 	updateCheckFunc = func(ctx context.Context, beta bool) (update.Info, error) {
 		return update.Check(ctx, nil, beta)
 	}
-	updateDownloadFunc = func(ctx context.Context, beta bool, dest string) (string, error) {
-		return update.DownloadSource(ctx, nil, beta, dest)
+	updateInstallFunc = func(ctx context.Context, ref, ver string) (update.Result, error) {
+		return update.Install(ctx, nil, update.InstallOptions{Ref: ref, Version: ver})
 	}
 	updateResolveFunc = func(ctx context.Context, target string) (string, string, error) {
 		return update.ResolveVersion(ctx, nil, target)
 	}
-	updateDownloadRefFunc = func(ctx context.Context, ref, dest string) (string, error) {
-		return update.DownloadSourceRef(ctx, nil, ref, dest)
-	}
-	updateDestDir = update.DestDir
 )
 
 // checkForUpdate fetches the latest version for the active release channel.
-// When a newer version is available the source archive is downloaded to the
-// updates folder as part of the same background operation.
+// When a newer version is available Tash downloads, verifies and installs the
+// matching binary over the running executable as part of the same operation.
 func (a *App) checkForUpdate() tea.Cmd {
 	if a.updateBusy {
 		return a.setToast("Already checking for updates")
@@ -67,20 +63,21 @@ func (a *App) checkForUpdate() tea.Cmd {
 		}
 		msg := updateCheckMsg{info: info}
 		if info.Available {
-			path, derr := updateDownloadFunc(ctx, beta, updateDestDir())
-			if derr != nil {
-				msg.err = fmt.Errorf("download failed: %w", derr)
+			res, ierr := updateInstallFunc(ctx, info.Branch, info.Latest)
+			if ierr != nil {
+				msg.err = fmt.Errorf("install failed: %w", ierr)
 				return msg
 			}
-			msg.path = path
+			msg.result = res
 		}
 		return msg
 	}
 	return tea.Batch(toast, run)
 }
 
-// downloadVersion resolves an explicit version (or git ref) and downloads its
-// source archive. Older versions are allowed for downgrades; config.json keeps
+// downloadVersion resolves an explicit version (or git ref), downloads and
+// verifies the matching Tash binary, and installs it over the running
+// executable. Older versions are allowed for downgrades; config.json keeps
 // fields from newer Tash versions when saved, so re-upgrading loses nothing.
 func (a *App) downloadVersion(target string) tea.Cmd {
 	target = strings.TrimSpace(target)
@@ -106,16 +103,23 @@ func (a *App) downloadVersion(target string) tea.Cmd {
 			input: target, ref: ref, version: ver,
 			compare: update.CompareVersions(ver, version.Version),
 		}
-		path, derr := updateDownloadRefFunc(ctx, ref, updateDestDir())
-		if derr != nil {
-			msg.err = fmt.Errorf("download failed: %w", derr)
+		res, ierr := updateInstallFunc(ctx, ref, ver)
+		if ierr != nil {
+			msg.err = fmt.Errorf("install failed: %w", ierr)
 			return msg
 		}
-		msg.path = path
-		msg.downloads = true
+		msg.result = res
+		msg.path = res.Executable
 		return msg
 	}
 	return tea.Batch(toast, run)
+}
+
+func installedRestartNote(res update.Result) string {
+	if res.RestartRequired {
+		return " — restart Tash to use it"
+	}
+	return ""
 }
 
 func (a *App) handleUpdateCheck(msg updateCheckMsg) tea.Cmd {
@@ -132,15 +136,16 @@ func (a *App) handleUpdateCheck(msg updateCheckMsg) tea.Cmd {
 		a.updateNotice = fmt.Sprintf("up to date (v%s, %s)", info.Latest, info.Branch)
 		return a.setToast("Tash is up to date — v" + info.Latest + " is the latest on " + info.Branch)
 	}
-	a.updateNotice = fmt.Sprintf("v%s available on %s — downloaded source to %s", info.Latest, info.Branch, msg.path)
-	return a.setToast(fmt.Sprintf("Update v%s downloaded to %s", info.Latest, msg.path))
+	path := msg.result.Executable
+	a.updateNotice = fmt.Sprintf("v%s installed to %s%s — config and data preserved", info.Latest, path, installedRestartNote(msg.result))
+	return a.setToast(fmt.Sprintf("Tash v%s installed%s", info.Latest, installedRestartNote(msg.result)))
 }
 
 func (a *App) handleUpdateTarget(msg updateTargetMsg) tea.Cmd {
 	a.updateBusy = false
 	if msg.err != nil {
 		a.updateNotice = msg.err.Error()
-		return a.setToast("Could not download Tash " + msg.input + ": " + msg.err.Error())
+		return a.setToast("Could not install Tash " + msg.input + ": " + msg.err.Error())
 	}
 	verb := "Reinstall"
 	switch {
@@ -149,7 +154,8 @@ func (a *App) handleUpdateTarget(msg updateTargetMsg) tea.Cmd {
 	case msg.compare > 0:
 		verb = "Upgrade"
 	}
-	a.updateNotice = fmt.Sprintf("%s v%s (%s) source downloaded to %s — config and data are preserved", strings.ToLower(verb), msg.version, msg.ref, msg.path)
-	toast := fmt.Sprintf("%s v%s source downloaded to %s — config.json keeps newer fields, so re-upgrading works", verb, msg.version, msg.path)
+	note := installedRestartNote(msg.result)
+	a.updateNotice = fmt.Sprintf("%s v%s (%s) installed to %s%s — config and data are preserved", strings.ToLower(verb), msg.version, msg.ref, msg.path, note)
+	toast := fmt.Sprintf("%s v%s installed%s — config.json keeps newer fields, so re-upgrading works", verb, msg.version, note)
 	return a.setToast(toast)
 }

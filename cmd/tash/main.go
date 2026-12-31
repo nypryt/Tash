@@ -30,7 +30,7 @@ Usage:
   tash nas <command> ...           Browse and manage the Tashnet NAS
   tash plugins <command> ...       List, run and scaffold plugins
   tash config <command> ...        Show, validate, back up or locate config
-  tash update [flags]              Check, download, upgrade or downgrade Tash source
+  tash update [flags]              Check, install, upgrade or downgrade Tash itself
   tash webterm [flags]             Serve a browser terminal over Tailscale (port 9090)
   tash terms [flags]               Read and accept the Terms & Conditions
   tash version [flags]             Print version information

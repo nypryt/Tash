@@ -1,5 +1,8 @@
-// Package update checks the Tash repository for newer versions and downloads
-// the source archive for the selected release channel.
+// Package update checks the Tash repository for newer versions and installs
+// Tash itself: published release binaries are downloaded, verified against the
+// release SHA256SUMS and atomically installed over the running executable;
+// unreleased refs are built from source with the local Go toolchain and
+// installed the same way.
 package update
 
 import (
@@ -9,14 +12,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
-	"tash.dev/tash/internal/platform"
 	"tash.dev/tash/internal/version"
 )
 
@@ -31,7 +31,7 @@ const (
 var (
 	rawBase     = "https://raw.githubusercontent.com"
 	archiveBase = "https://github.com"
-	defaultHTTP = &http.Client{Timeout: 30 * time.Second}
+	defaultHTTP = &http.Client{Timeout: 5 * time.Minute}
 )
 
 // Info describes the result of an update check.
@@ -41,7 +41,6 @@ type Info struct {
 	Branch    string    `json:"branch"`
 	Beta      bool      `json:"beta"`
 	Available bool      `json:"available"`
-	SourceURL string    `json:"source_url"`
 	CheckedAt time.Time `json:"checked_at"`
 }
 
@@ -177,6 +176,17 @@ func FetchVersionAtRef(ctx context.Context, client *http.Client, ref string) (st
 	if err != nil {
 		return "", err
 	}
+	if resp.StatusCode == http.StatusNotFound {
+		_ = resp.Body.Close()
+		// Older releases (for example V.1.2.1) predate the VERSION file.
+		// Derive their version from a numeric release tag after confirming
+		// through the GitHub API that the tag actually exists.
+		if derived := versionFromReleaseTag(ref); derived != "" {
+			if _, cerr := commitSHA(ctx, client, ref); cerr == nil {
+				return derived, nil
+			}
+		}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("fetch VERSION at %s: HTTP %d", ref, resp.StatusCode)
 	}
@@ -185,6 +195,22 @@ func FetchVersionAtRef(ctx context.Context, client *http.Client, ref string) (st
 		return "", fmt.Errorf("fetch VERSION at %s: empty version", ref)
 	}
 	return v, nil
+}
+
+var releaseTagVersionPattern = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)+)$`)
+
+func versionFromReleaseTag(ref string) string {
+	ref = strings.TrimSpace(ref)
+	switch {
+	case strings.HasPrefix(ref, "V."):
+		ref = ref[2:]
+	case strings.HasPrefix(strings.ToLower(ref), "v"):
+		ref = ref[1:]
+	}
+	if !releaseTagVersionPattern.MatchString(ref) {
+		return ""
+	}
+	return ref
 }
 
 // ResolveVersion maps a user-supplied version (for example "1.2.2") to an
@@ -217,16 +243,6 @@ func ResolveVersion(ctx context.Context, client *http.Client, version string) (r
 		lastErr = errors.New("version is required")
 	}
 	return "", "", fmt.Errorf("could not resolve version %q: %w", version, lastErr)
-}
-
-// DownloadSourceRef downloads the source archive for ref into destDir (or
-// DestDir when empty) and returns the archive path.
-func DownloadSourceRef(ctx context.Context, client *http.Client, ref, destDir string) (string, error) {
-	if !ValidRef(ref) {
-		return "", fmt.Errorf("invalid git ref %q", ref)
-	}
-	name := "Tash-" + strings.ReplaceAll(strings.Trim(ref, "/"), "/", "-") + "-source.zip"
-	return downloadArchive(ctx, client, SourceURLForRef(ref), name, destDir)
 }
 
 // FetchLatest reads the VERSION file from the selected branch.
@@ -295,85 +311,8 @@ func CheckAgainst(latest string, beta bool) Info {
 		Latest:    latest,
 		Branch:    Branch(beta),
 		Beta:      beta,
-		SourceURL: SourceURL(beta),
 		CheckedAt: time.Now(),
 	}
 	info.Available = CompareVersions(latest, version.Version) > 0
 	return info
-}
-
-// DestDir returns the default folder where downloaded source archives are
-// stored.
-func DestDir() string {
-	home := platform.HomeDir()
-	if home == "" {
-		if dir, err := platform.DataDir(); err == nil {
-			return filepath.Join(dir, "updates")
-		}
-		return "."
-	}
-	return filepath.Join(home, "Downloads", "Tash")
-}
-
-// DownloadSource downloads the source zip for the selected channel into
-// destDir (or DestDir when empty) and returns the archive path.
-func DownloadSource(ctx context.Context, client *http.Client, beta bool, destDir string) (string, error) {
-	name := fmt.Sprintf("Tash-%s-source.zip", Branch(beta))
-	return downloadArchive(ctx, client, SourceURL(beta), name, destDir)
-}
-
-func downloadArchive(ctx context.Context, client *http.Client, url, name, destDir string) (string, error) {
-	if client == nil {
-		client = defaultHTTP
-	}
-	if strings.TrimSpace(destDir) == "" {
-		destDir = DestDir()
-	}
-	if err := os.MkdirAll(destDir, 0o700); err != nil {
-		return "", err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("User-Agent", "Tash/"+version.Version)
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("download source: HTTP %d", resp.StatusCode)
-	}
-	path := filepath.Join(destDir, name)
-	tmp, err := os.CreateTemp(destDir, ".tash-source-*.tmp")
-	if err != nil {
-		return "", err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	_ = tmp.Chmod(0o600)
-	n, err := io.Copy(tmp, io.LimitReader(resp.Body, MaxArchive+1))
-	if err != nil {
-		tmp.Close()
-		return "", err
-	}
-	if n > MaxArchive {
-		tmp.Close()
-		return "", fmt.Errorf("source archive exceeds %d bytes", MaxArchive)
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(path)
-		if err2 := os.Rename(tmpName, path); err2 != nil {
-			return "", err
-		}
-	}
-	return path, nil
 }
