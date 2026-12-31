@@ -70,15 +70,15 @@ func cmdTerms(args []string) int {
 
 	if *asJSON {
 		return printJSON(map[string]any{
-			"version":        legal.Version,
-			"accepted":       accepted,
-			"terms_version":  cfg.TermsVersion,
-			"config":         path,
-			"owner":          version.Company,
-			"creators":       version.Creators(),
-			"license":        version.License,
-			"license_name":   version.LicenseName,
-			"text":           legal.Text,
+			"version":       legal.Version,
+			"accepted":      accepted,
+			"terms_version": cfg.TermsVersion,
+			"config":        path,
+			"owner":         version.Company,
+			"creators":      version.Creators(),
+			"license":       version.License,
+			"license_name":  version.LicenseName,
+			"text":          legal.Text,
 		})
 	}
 

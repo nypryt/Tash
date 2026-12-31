@@ -63,7 +63,7 @@ func privacySecrets(cfg config.Config, home string) []string {
 		"atlas-01", "kite-01", "ember-01", "moss-01", "rio-01", "dune-01", "fjord-01", "cairn-01",
 		"a1b2c3d4", "b2c3d4e5", "c3d4e5f6", "d4e5f6a7", "e5f6a7b8",
 		"home-backup.tar.gz", "notes.md", "atlas-2026-12-19.tar.zst", "photos-2026-12-14.tar.zst",
-		"podcast-ep12.mp3", "weather.ps1", "build.sh", "battery.py", "guardian.exe", "legacy.ps1",
+		"podcast-ep12.mp3", "demo-clip.mp4", "sunset.jpg", "weather.ps1", "build.sh", "battery.py", "guardian.exe", "legacy.ps1",
 		"Weather", "18°C", "Partly cloudy", "CI Build", "passing", "tash/main", "3m 12s",
 		"Battery", "87%", "Charging", "1h 04m to full", "Disk Guardian", "Healthy",
 		"Last scrub 2 days ago", "tash-labs", "community", "weather", "ci-build",

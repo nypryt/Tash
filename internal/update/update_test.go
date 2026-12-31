@@ -87,6 +87,71 @@ func TestCheckAndDownloadSource(t *testing.T) {
 	}
 }
 
+func TestResolveVersionAndDownloadSourceRef(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/nypryt/Tash/V.1.2.1/VERSION":
+			_, _ = w.Write([]byte("1.2.1\n"))
+		case "/nypryt/Tash/main/VERSION":
+			_, _ = w.Write([]byte("1.2.3\n"))
+		case "/nypryt/Tash/archive/V.1.2.1.zip":
+			_, _ = w.Write([]byte("PK-older-release"))
+		case "/nypryt/Tash/archive/main.zip":
+			_, _ = w.Write([]byte("PK-main-source"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	origRaw, origArchive := rawBase, archiveBase
+	rawBase, archiveBase = srv.URL, srv.URL
+	t.Cleanup(func() { rawBase, archiveBase = origRaw, origArchive })
+
+	ref, version, err := ResolveVersion(context.Background(), srv.Client(), "1.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref != "V.1.2.1" || version != "1.2.1" {
+		t.Fatalf("resolved ref=%q version=%q", ref, version)
+	}
+	ref, version, err = ResolveVersion(context.Background(), srv.Client(), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref != "main" || version != "1.2.3" {
+		t.Fatalf("resolved branch ref=%q version=%q", ref, version)
+	}
+	if _, _, err := ResolveVersion(context.Background(), srv.Client(), "9.9.9"); err == nil {
+		t.Fatal("expected an error for a missing version")
+	}
+	if _, _, err := ResolveVersion(context.Background(), srv.Client(), "../evil"); err == nil {
+		t.Fatal("expected an error for an invalid ref")
+	}
+
+	dest := t.TempDir()
+	path, err := DownloadSourceRef(context.Background(), srv.Client(), ref, dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(path) != "Tash-main-source.zip" {
+		t.Fatalf("file name = %q", filepath.Base(path))
+	}
+	path, err = DownloadSourceRef(context.Background(), srv.Client(), "V.1.2.1", dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != "PK-older-release" || filepath.Base(path) != "Tash-V.1.2.1-source.zip" {
+		t.Fatalf("older archive = %q (%q)", b, filepath.Base(path))
+	}
+	if _, err := DownloadSourceRef(context.Background(), srv.Client(), "bad ref", dest); err == nil {
+		t.Fatal("expected an error for an invalid ref")
+	}
+}
+
 func TestFetchLatestErrors(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()

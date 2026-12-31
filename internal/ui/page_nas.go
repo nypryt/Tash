@@ -170,13 +170,15 @@ func demoNASList(dir string) *tashnet.NASList {
 		}
 	case "/media":
 		entries = []tashnet.NASEntry{
+			{Name: "demo-clip.mp4", Path: "/media/demo-clip.mp4", Size: 184_549_376, Modified: now.Add(-2 * 24 * time.Hour)},
 			{Name: "podcast-ep12.mp3", Path: "/media/podcast-ep12.mp3", Size: 41_943_040, Modified: now.Add(-30 * time.Hour)},
+			{Name: "sunset.jpg", Path: "/media/sunset.jpg", Size: 2_446_592, Modified: now.Add(-6 * 24 * time.Hour)},
 		}
 	}
 	info := tashnet.NASInfo{
 		Enabled: true, QuotaBytes: config.DefaultNASQuotaBytes,
 		UsedBytes: 5_471_724_104, FreeBytes: config.DefaultNASQuotaBytes - 5_471_724_104,
-		Files: 5, Dirs: 2,
+		Files: 7, Dirs: 2,
 	}
 	return &tashnet.NASList{Path: dir, Entries: entries, Info: info}
 }

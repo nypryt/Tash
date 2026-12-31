@@ -46,7 +46,7 @@ The root is created with owner-only permissions (`0700`). `config.json` is writt
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "terms_accepted": false,
   "theme": "aurora",
   "compact": false,
@@ -84,40 +84,55 @@ The root is created with owner-only permissions (`0700`). `config.json` is writt
     "catalog": true,
     "plugins": true,
     "map": true,
-    "nas": true
+    "nas": true,
+    "pihole": true
   },
   "nav": {
     "position": "left"
   },
   "keymap": {
+    "alerts": "!",
+    "catalog_search": "f",
     "help": "?",
+    "nas_backup": "b",
     "nas_delete": "d",
     "nas_device": "p",
+    "nas_download": "s",
     "nas_newdir": "n",
     "nas_open": "o",
     "nas_quota": "a",
     "nas_toggle": "e",
     "nas_upload": "u",
+    "nas_verify": "v",
+    "nas_website": "w",
     "nav_next": "tab",
     "nav_prev": "shift+tab",
     "palette": ":",
+    "pihole_open": "w",
+    "pihole_refresh": "R",
+    "pihole_toggle": "b",
     "quit": "q",
     "refresh": "r",
+    "search": "/",
     "theme": "t"
   },
   "deck": {
+    "show_status": true,
     "show_system": true,
     "show_tailscale": true,
     "show_tashnet": true,
     "show_docker": true,
+    "show_pihole": true,
     "show_plugins": true,
     "show_quick_actions": true,
     "show_activity": true,
     "order": [
+      "status",
       "system",
       "tailscale",
       "tashnet",
       "docker",
+      "pihole",
       "plugins",
       "quick",
       "activity"
@@ -147,11 +162,18 @@ The root is created with owner-only permissions (`0700`). `config.json` is writt
   "plugins": {
     "timeout_seconds": 15,
     "auto_run": true
+  },
+  "pihole": {
+    "timeout_seconds": 5
+  },
+  "web_term": {
+    "enabled": false,
+    "port": 9090
   }
 }
 ```
 
-Optional keys are omitted when empty: `terms_version`, `clock_timezone`, `gradient_from`, `gradient_to`, `tashnet.key`, `tashnet.inbox`, `nas.directory`, `plugins.directory`, `plugins.inherit_env` (omitted when `false`), `locations`, `disabled_plugins` and `plugin_config`.
+The Pi-hole object is serialized as `pihole` (`url`, `api_token`, `password`, `timeout_seconds`); `pihole.url`, `pihole.api_token` and `pihole.password` are omitted when empty. Optional keys are omitted when empty: `terms_version`, `clock_timezone`, `gradient_from`, `gradient_to`, `tashnet.key`, `tashnet.inbox`, `tashnet.hide_location`/`tashnet.allow_ssh`/`web_term.addr` (omitted when false/empty), `nas.directory`, `plugins.directory`, `plugins.inherit_env` (omitted when `false`), `locations`, `disabled_plugins` and `plugin_config`. Schema version 3 adds `modules.pihole`; older files are migrated with Pi-hole visible.
 
 ## Field reference
 
@@ -159,9 +181,9 @@ Optional keys are omitted when empty: `terms_version`, `clock_timezone`, `gradie
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `version` | number | `2` | Config schema version. Version 1 files are migrated to 2 and keep the NAS module enabled. |
+| `version` | number | `3` | Config schema version. Version 1 files are migrated to 2 (keeping the NAS module enabled) and version 1–2 files to 3 (enabling the Pi-hole module). A future version number written by a newer Tash is preserved on save. |
 | `terms_accepted` / `terms_version` | bool / string | `false` / absent | Set by `tash terms --accept` (and the installers). The dashboard requires accepted Terms before first use. |
-| `theme` | string | `"aurora"` | One of the built-in themes (`aurora`, `nord`, `gruvbox`, `dracula`, `solarized`, `mono`) or the name of a valid custom theme JSON file saved in the `themes/` folder. Anything else becomes `aurora`. |
+| `theme` | string | `"aurora"` | One of the built-in themes (`aurora`, `nord`, `gruvbox`, `dracula`, `solarized`, `mono`, `rainbow` — the animated full-hue theme) or the name of a valid custom theme JSON file saved in the `themes/` folder. Anything else becomes `aurora`. |
 | `compact` | bool | `false` | Removes inner padding from panels. |
 | `animations` | bool | `true` | Animated spinner while refreshing, installing or running plugins. Turn off for a still dashboard. |
 | `use_unicode` | bool | `true` | Unicode box drawing and monochrome symbols. Set `false` for strict ASCII terminals; `--ascii` does the same for one run. |
@@ -185,7 +207,10 @@ Optional keys are omitted when empty: `terms_version`, `clock_timezone`, `gradie
 | `network` | object | see defaults | Probe and ping timing; see below. |
 | `tashnet` | object | see defaults | Network key, agent and device identity; see below. |
 | `nas` | object | see defaults | Shared storage state, allocation and optional folder; see below. |
+| `pihole` | object | empty URL, 5 s timeout | Pi-hole dashboard connection: `url` (web root, e.g. `http://pi.hole`), `api_token` (legacy v5 token), `password` (v6 admin/app password; falls back to `api_token`), `timeout_seconds` (clamped 1–30). See below. |
 | `plugins` | object | see defaults | Plugin folder, timeout and auto-run; see below. |
+| `web_term` | object | `enabled:false`, `port:9090` | Browser terminal over Tailscale. `enabled` persists the Settings toggle; `port` is clamped 1024–65535; optional `addr` pins an explicit listen address. See below. |
+| `beta_release` | bool | `false` | Use the `preview` branch for update checks/downloads, with the beta warning shown in Settings. Omitted when false. |
 | `locations` | object | `{}` | Manual map locations keyed by device name, MagicDNS name, Tailscale ID or IP. |
 | `disabled_plugins` | array | `[]` | Plugin IDs that are disabled. The Plugins page and Settings update this list. |
 | `plugin_config` | object | `{}` | Arbitrary per-plugin JSON passed to the plugin on stdin as `config`. |
@@ -227,11 +252,12 @@ Each boolean shows or hides a page and its navigation entry:
   "catalog": true,
   "plugins": true,
   "map": true,
-  "nas": true
+  "nas": true,
+  "pihole": true
 }
 ```
 
-Hiding a page removes it from navigation, digit keys and Tab cycling. Visible pages are always numbered contiguously from `1` (for example hiding Docker makes Catalog `3`, Map `4`, NAS `5` and so on), and the digit keys follow the page numbers shown on screen. Hidden pages fall back to the Deck if opened directly (for example with `tash render --page catalog`). The Network page is shown when either Tailscale or Tashnet is enabled; the Map page needs both Map and Tailscale because it draws tailnet devices; Tashnet normally decorates the Network page. The NAS page has its own toggle.
+Hiding a page removes it from navigation, digit keys and Tab cycling. Visible pages are always numbered contiguously from `1` (for example hiding Docker makes Catalog `3`, Map `4`, NAS `5` and so on), and the digit keys follow the page numbers shown on screen. Hidden pages fall back to the Deck if opened directly (for example with `tash render --page catalog`). The Network page is shown when either Tailscale or Tashnet is enabled; the Map page needs both Map and Tailscale because it draws tailnet devices; Tashnet normally decorates the Network page. The NAS and Pi-hole pages have their own toggles. Plugins can add extra module pages and rename or remove built-in modules.
 
 ### `nav`
 
@@ -248,6 +274,9 @@ Global and NAS page shortcuts can be rebound in Settings → Key Bindings. Value
 | `quit` | `q` | Quit Tash. `Ctrl+C` always quits even if `quit` is rebound. |
 | `help` | `?` | Open the help overlay. |
 | `palette` | `:` | Open the command palette. |
+| `search` | `/` | Open global search across pages, settings, apps, plugins and containers. |
+| `alerts` | `!` | Open the alert list (NAS corruption, unexpected service shutdowns, errors). |
+| `catalog_search` | `f` | Catalog page: filter apps by text. |
 | `refresh` | `r` | Refresh every collector now. |
 | `theme` | `t` | Cycle themes. |
 | `nav_next` | `tab` | Go to the next visible page. |
@@ -256,9 +285,16 @@ Global and NAS page shortcuts can be rebound in Settings → Key Bindings. Value
 | `nas_upload` | `u` | NAS page: upload a local file into the current folder. |
 | `nas_newdir` | `n` | NAS page: create a folder in the current folder. |
 | `nas_delete` | `d` | NAS page: delete the selected file or folder. |
-| `nas_open` | `o` | NAS page: open the selected local file in its default app. |
+| `nas_open` | `o` | NAS page: open or preview the selected file (text in Tash, media in the desktop viewer). |
+| `nas_download` | `s` | NAS page: copy the selected file to `Downloads/TashNAS`. |
+| `nas_backup` | `b` | NAS page: archive the NAS with a SHA-256 manifest. |
+| `nas_verify` | `v` | NAS page: run the integrity check against the saved baseline. |
+| `nas_website` | `w` | NAS page: sync the NAS summary and integrity state to the website account. |
 | `nas_device` | `p` | NAS page: cycle between the local NAS and peers. |
 | `nas_toggle` | `e` | NAS page: enable or disable sharing this device's NAS. |
+| `pihole_refresh` | `R` | Pi-hole page: query Pi-hole immediately. |
+| `pihole_toggle` | `b` | Pi-hole page: enable or disable DNS blocking. |
+| `pihole_open` | `w` | Pi-hole page: open the Pi-hole admin UI. |
 
 `Esc`, arrows, `Enter`, `Backspace`, `Delete`, `PageUp`/`PageDown`, `Home`/`End`, `Space` and the fixed editing/navigation keys (`0`–`9`, `j`/`k`/`h`/`l`, `g`/`G`) are reserved for interface navigation and cannot be bound. `Ctrl+C` is always reserved. Duplicate bindings are rejected in Settings; in a hand-edited file, invalid, reserved or duplicate entries fall back to the action's default. All help, footer and NAS labels reflect the current keymap immediately.
 
@@ -272,20 +308,24 @@ Global and NAS page shortcuts can be rebound in Settings → Key Bindings. Value
 
 NAS files and folders are revalidated under a lock shared by every local operation on the same canonical NAS root (TUI, CLI and agent HTTP requests). Sharing traversal is rejected: `..`, control characters, colon/drive-like names, trailing dots/spaces and the reserved `.tash-upload-*` staging prefix are invalid, and symbolic links anywhere in a path are refused. Uploads are staged to hidden temporary files, checked against the quota together with any file they replace, and committed with an atomic rename; if the platform refuses a direct replace, the original is moved aside to a temporary backup, restored on failure, and only removed after the new file is installed. Concurrent uploads cannot exceed `quota_bytes`. Usage scans propagate filesystem errors and fail closed — an incomplete scan is never reported as reliable usage or treated as zero usage for quota decisions. Downloads verify the opened handle and write to a temporary file before replacing the destination, so a failed download preserves any existing local file. `tash nas info` and `tash nas ls` report scan errors instead of silently under-counting.
 
+NAS backup archives are zip files with a `tash-nas-manifest.json` listing every file's canonical path, size and SHA-256. Restore verifies the manifest and file hashes before writing anything and refuses to overwrite existing files without `--overwrite`/`--yes`; backups and `tash nas verify --update` refresh the persistent `nas-index.json` baseline used by integrity checks. CLI: `tash nas backup`, `restore`, `verify`, `website`. Dashboard actions: `b`, `v`, `w`, `s` (`nas_backup`, `nas_verify`, `nas_website`, `nas_download`).
+
 ### `deck`
 
 | Key | Default | Notes |
 | --- | --- | --- |
+| `show_status` | `true` | Status overview: IPs, services/ports, devices (Tailscale/Tashnet/Docker), failures and active alerts. |
 | `show_system` | `true` | CPU and memory gauges, disk usage, load, uptime, process count, network rates. |
 | `show_tailscale` | `true` | Tailnet summary and device list. |
 | `show_tashnet` | `true` | Agent state, network ID and peers. |
 | `show_docker` | `true` | Container/stack/image summary. |
-| `show_plugins` | `true` | Plugin widgets. |
+| `show_pihole` | `true` | Pi-hole blocking state and query summary. |
+| `show_plugins` | `true` | Plugin widgets and plugin-declared Deck cards. |
 | `show_quick_actions` | `true` | Shortcut card. |
-| `show_activity` | `true` | Recent Tash activity. |
-| `order` | seven IDs | Render order. Invalid or duplicate IDs are dropped; missing cards are appended in the default order. |
+| `show_activity` | `true` | Recent Tash activity and alerts. |
+| `order` | nine IDs | Render order. Invalid or duplicate IDs are dropped; missing cards are appended in the default order. |
 
-Valid `order` IDs are `system`, `tailscale`, `tashnet`, `docker`, `plugins`, `quick`, `activity`. On the Settings page, select a card and use `K` / `J` to move it earlier or later.
+Valid `order` IDs are `status`, `system`, `tailscale`, `tashnet`, `docker`, `pihole`, `plugins`, `quick`, `activity`. On the Settings page, select a card and use `K` / `J` to move it earlier or later. Plugins can add extra cards (`plugin:<plugin>:<card>`) which are toggled in Settings as well.
 
 ### `map`
 
@@ -314,8 +354,31 @@ Valid `order` IDs are `system`, `tailscale`, `tashnet`, `docker`, `plugins`, `qu
 | `agent_id` | random 16 hex chars | Public identity of this agent. Generated if missing. |
 | `name` | hostname | Device name announced to peers and attached to messages. |
 | `inbox` | `<root>/inbox` | Optional folder for received files. |
+| `hide_location` | `false` | Stop sharing this device's resolved location with Tashnet peers. Omitted when false. |
+| `allow_ssh` | `false` | Opt in to authenticated remote commands from same-network Tashnet peers (`POST /v1/ssh`). Off by default. Omitted when false. |
 
 The key is stored only in your local config. It is redacted by `tash config show`, `tash doctor` and the About page unless you explicitly ask for it (`tash config show --reveal`, or `k` on the Network page). Generate one with `tash net key --new`, `g` on Network, or Settings → Tashnet → Generate network key. See [tashnet.md](tashnet.md) for the protocol and security model.
+
+### `pihole`
+
+| Key | Default | Notes |
+| --- | --- | --- |
+| `url` | empty | Pi-hole web root, e.g. `http://pi.hole` or `http://192.168.1.10:8089`. A URL without a scheme gets `http://`. |
+| `api_token` | empty | Legacy Pi-hole v5 API token (`SID`/API token flow). |
+| `password` | empty | Pi-hole v6 admin or app password. Also accepted as a fallback when `api_token` is set for v5. |
+| `timeout_seconds` | `5` | HTTP timeout for Pi-hole queries, clamped 1–30. |
+
+Secrets are redacted by `tash config show` unless `--reveal` is passed. The Pi-hole page shows blocking state, query totals, top domains, top clients and recent queries; the block/allow toggle uses the authenticated API.
+
+### `web_term`
+
+| Key | Default | Notes |
+| --- | --- | --- |
+| `enabled` | `false` | Persists whether the browser terminal should be running. Toggle in Settings → Network → Web terminal or run `tash webterm`. |
+| `port` | `9090` | Listen port, clamped 1024–65535. |
+| `addr` | empty | Optional explicit listen address (still must be a Tailscale address unless `--allow-non-tailscale` is passed on the CLI). |
+
+The server binds this machine's Tailscale IPv4 address by default, requires a random per-start login token (URL query or HttpOnly cookie), rejects mismatched origins and allows at most four concurrent sessions. See `tash webterm --help`.
 
 ### `plugins`
 
@@ -337,7 +400,9 @@ The key is stored only in your local config. It is redacted by `tash config show
 }
 ```
 
-`config.json` also holds `plugin_config` and the Tashnet key, so keep it private (`0600` where supported). The host environment passed to plugin processes is governed globally by `plugins.inherit_env` (default `false`); see [plugins.md](plugins.md#environment) for the allowlist and security implications.
+`config.json` also holds `plugin_config` and the Tashnet key, so keep it private (`0600` where supported). `plugin_config.<id>` stores both arbitrary values passed to the plugin on stdin and values for settings declared in the plugin manifest (edited in Settings as `plugin:<id>:<setting>`). The host environment passed to plugin processes is governed globally by `plugins.inherit_env` (default `false`); see [plugins.md](plugins.md#environment) for the allowlist and security implications.
+
+Plugins can declare `modules`, `settings`, `tabs`, `cards`, `catalog_apps`, `permissions`, `concurrency`, `rename_modules`, `remove_modules`, `rename_settings` and `remove_settings`. Disabled or broken plugins contribute no extensions; plugin cards (`plugin:<plugin>:<card>`) can be hidden and plugin modules/settings can be renamed or removed from Settings.
 
 See [plugins.md](plugins.md) for the manifest and I/O contract.
 
@@ -403,13 +468,15 @@ All commands accept `--config PATH` to operate on a different file. Exit codes a
 Settings writes `config.json` immediately after every change. Sections and actions:
 
 - **Appearance** — theme, custom theme editor, compact layout, Unicode symbols, panel borders, header clock, clock format, clock timezone, navigation bar position (left/right/top/bottom), animations, background refresh, gradient accents (on/off), gradient colors editor, header hostname, footer key hints, auto-hide unused cards.
-- **Modules** — Tailscale, Tashnet, Docker, App Catalog, Plugins, Device Map, NAS.
-- **Deck Cards** — show/hide each card; `K`/`J` reorder.
+- **Modules** — Tailscale, Tashnet, Docker, App Catalog, Plugins, Device Map, NAS, Pi-hole (plus plugin modules and module renames/removals).
+- **Deck Cards** — show/hide each card including Status and plugin cards; `K`/`J` reorder.
 - **Device Map** — relays, labels, grid, auto-fit.
-- **Network** — probe timeout, discovery TTL, ping timeout.
-- **Tashnet** — key, device name, agent port, auto-discovery, start/stop agent, generate key, show key and joining steps.
-- **Plugins** — auto-run, default timeout, folder, create sample, rescan, open folder.
-- **Key Bindings** — rebind quit, help, palette, refresh, theme, previous/next page, and the NAS quota, upload, new folder, delete, open, switch-device and enable/disable actions. Press `Enter` and type a single key, a key name (`space`, `tab`, `shift+tab`, `ctrl+k`, …), or press the key combination itself.
+- **Network** — probe timeout, discovery TTL, ping timeout, Web terminal toggle/port.
+- **Tashnet** — key, device name, agent port, auto-discovery, location sharing, allow SSH, start/stop agent, generate key, join steps.
+- **Pi-hole** — URL, API token (v5), password (v6).
+- **Plugins** — auto-run, default timeout, folder, create sample, rescan, open folder, plugin settings (text/bool/choice/number/password) and plugin card toggles.
+- **Updates** — Beta release channel, check for update, Download / downgrade version.
+- **Key Bindings** — rebind every action except `Ctrl+C` (quit, help, palette, search, alerts, refresh, theme, navigation, NAS, Pi-hole). Press `Enter` and type a single key, a key name (`space`, `tab`, `shift+tab`, `ctrl+k`, …), or press the key combination itself.
 - **Config & Data** — save now, back up, open config folder, reset settings.
 
 Reset restores the defaults for appearance (including clock format/timezone and navigation bar position), modules, Key Bindings, Deck cards, Device Map, Network, Tashnet port/auto-discovery, NAS, and Plugins (including `disabled_plugins`), while keeping your accepted Terms, Tashnet key, agent ID, device name, manual locations and `plugin_config`. It does not create a backup automatically.

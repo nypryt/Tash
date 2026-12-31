@@ -472,11 +472,11 @@ func (m *Manager) run(ctx context.Context, cfg config.Config, mf Manifest) Resul
 	}
 	host, _ := os.Hostname()
 	input := Input{
-		Protocol: 1,
-		Plugin:   mf.ID,
-		Hostname: host,
-		OS:       platform.Current(),
-		Arch:     platform.ArchLabel(),
+		Protocol:    1,
+		Plugin:      mf.ID,
+		Hostname:    host,
+		OS:          platform.Current(),
+		Arch:        platform.ArchLabel(),
 		Version:     version.Version,
 		Time:        start,
 		Config:      EffectiveConfig(mf, cfg, mf.ID),

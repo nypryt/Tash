@@ -30,6 +30,7 @@ Usage:
   tash nas <command> ...           Browse and manage the Tashnet NAS
   tash plugins <command> ...       List, run and scaffold plugins
   tash config <command> ...        Show, validate, back up or locate config
+  tash update [flags]              Check, download, upgrade or downgrade Tash source
   tash webterm [flags]             Serve a browser terminal over Tailscale (port 9090)
   tash terms [flags]               Read and accept the Terms & Conditions
   tash version [flags]             Print version information
@@ -94,6 +95,8 @@ func run(args []string) int {
 		return cmdPlugins(args[1:])
 	case "config":
 		return cmdConfig(args[1:])
+	case "update", "upgrade", "downgrade":
+		return cmdUpdate(args[1:])
 	case "webterm", "web-term":
 		return cmdWebTerm(args[1:])
 	case "terms", "terms-conditions", "legal":

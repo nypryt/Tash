@@ -477,6 +477,9 @@ func (a *App) settingItems() []settingItem {
 	}
 	add(settingItem{kind: setAction, id: "check_update", label: "Check for update", value: checkVal,
 		desc: checkDesc, hint: "enter check and download source"})
+	versionDesc := "Download the source archive for a specific Tash version to upgrade, reinstall or downgrade (for example 1.2.2 or a git ref like main). Older versions keep the existing data and config.json preserves fields from newer versions, so you can downgrade and re-upgrade safely. Leave empty to check the latest version on the active channel."
+	add(settingItem{kind: setText, id: "download_version", label: "Download / downgrade version", value: "Enter version",
+		desc: versionDesc, hint: "enter version or ref"})
 
 	// Config & data ----------------------------------------------------------
 	section("Config & Data")
@@ -993,6 +996,10 @@ func (a *App) promptForSetting(id string) tea.Cmd {
 		a.openPrompt("Pi-hole Password (v6)",
 			"Pi-hole v6 admin or app password. Leave empty to clear the stored password.",
 			"", "set_pihole_password")
+	case "download_version":
+		a.openPrompt("Download Tash Version",
+			"Version to download (for example 1.2.2) or a git ref such as main. Older versions are allowed for downgrades; config.json and your data are preserved so re-upgrading works. Leave empty to check the latest version on the active channel.",
+			"", "download_version")
 	default:
 		if pid, sid, ok := parsePluginSettingID(id); ok {
 			if spec, _, found := a.pluginSettingSpec(pid, sid); found {

@@ -409,23 +409,30 @@ func defaultSettingValue(s SettingSpec) any {
 	}
 }
 
-// EffectiveConfig merges manifest defaults with the user's saved values.
+// EffectiveConfig merges manifest defaults with the user's saved values. Raw
+// plugin_config entries that are not declared settings are passed through
+// untouched so existing plugins keep working after they adopt manifest
+// settings; declared settings are normalized and fall back to their defaults
+// when missing or invalid.
 func EffectiveConfig(mf Manifest, cfg config.Config, pluginID string) map[string]any {
 	out := map[string]any{}
+	vals := map[string]any(nil)
+	if cfg.PluginConfig != nil {
+		vals = cfg.PluginConfig[pluginID]
+	}
+	for k, v := range vals {
+		out[k] = v
+	}
 	for _, s := range mf.Settings {
 		out[s.ID] = defaultSettingValue(s)
 	}
-	if cfg.PluginConfig != nil {
-		if vals, ok := cfg.PluginConfig[pluginID]; ok {
-			for _, s := range mf.Settings {
-				raw, exists := vals[s.ID]
-				if !exists {
-					continue
-				}
-				if v, ok := normalizeSettingValue(s, raw); ok {
-					out[s.ID] = v
-				}
-			}
+	for _, s := range mf.Settings {
+		raw, exists := vals[s.ID]
+		if !exists {
+			continue
+		}
+		if v, ok := normalizeSettingValue(s, raw); ok {
+			out[s.ID] = v
 		}
 	}
 	return out
@@ -468,14 +475,14 @@ type ExtensionSetting struct {
 }
 
 type ExtensionTab struct {
-	PluginID   string `json:"plugin_id"`
-	PluginName string `json:"plugin_name"`
-	ID         string `json:"id"`
-	Name       string `json:"name"`
+	PluginID    string `json:"plugin_id"`
+	PluginName  string `json:"plugin_name"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
-	Icon       string `json:"icon,omitempty"`
-	Module     string `json:"module,omitempty"`
-	Enabled    bool   `json:"enabled"`
+	Icon        string `json:"icon,omitempty"`
+	Module      string `json:"module,omitempty"`
+	Enabled     bool   `json:"enabled"`
 }
 
 type ExtensionCard struct {

@@ -1,6 +1,6 @@
 # Tashnet
 
-Tashnet is Tash's encrypted device-to-device layer. It lets Tash instances that share one **network key** find each other over Tailscale and exchange status, short messages and file drops through a small authenticated agent. There is no Tash server, no account and no relay operated by this project: traffic goes directly between your devices, inside Tailscale's WireGuard tunnels.
+Tashnet is Tash's encrypted device-to-device layer. It lets Tash instances that share one **network key** find each other over Tailscale and exchange status, short messages, file drops, shared locations, pings and opt-in remote commands through a small authenticated agent. There is no Tash server, no account and no relay operated by this project: traffic goes directly between your devices, inside Tailscale's WireGuard tunnels.
 
 Tashnet is optional. The dashboard works without it, and nothing is exposed when no key is configured.
 
@@ -67,8 +67,10 @@ Tashnet is HTTP over the Tailscale interface:
 - Tailscale encrypts every packet with WireGuard and authenticates devices through the tailnet. Tash does not add TLS on top; there is no certificate to manage, and plain HTTP inside the tunnel avoids a second encryption layer.
 - Clients never use an HTTP proxy and never follow redirects.
 - `/healthz` and `/v1/hello` are deliberately unauthenticated so discovery and health checks work before a key is trusted. They reveal only public identity: app name, version, device name, hostname, OS/arch, network ID, port and an optional location.
-- Everything else — stats, messages and files — requires the derived bearer token.
-- The network key is a bearer secret. Anyone who obtains it can join the network and read or send data. Share it only over a trusted channel (a password manager, a direct message you trust, or in person), rotate it if it leaks, and never commit it to a repository.
+- Everything else — stats, messages, files, pings and SSH — requires the derived bearer token.
+- **Location sharing** is on by default: the agent advertises this device's resolved location (manual `locations` override, otherwise Tailscale shared location or relay-derived location) in `/v1/hello`. Set `tashnet.hide_location: true` (Settings → Tashnet → Share location) to stop sharing it.
+- **SSH is opt-in**: `POST /v1/ssh` is refused unless this device sets `tashnet.allow_ssh: true` (Settings → Tashnet → Allow SSH from peers). The shared key, same-network check, request timeouts and output caps still apply.
+- The network key is a bearer secret. Anyone who obtains it can join the network, read shared status/location, and — if SSH is enabled on a device — run commands there. Share it only over a trusted channel (a password manager, a direct message you trust, or in person), rotate it if it leaks, and never commit it to a repository.
 - Tashnet is not a general-purpose VPN or file sync tool. It does not persist messages, scan files, deduplicate uploads, or provide per-device authorization beyond the shared key.
 
 ## Agent endpoints
@@ -80,6 +82,8 @@ The agent is an `http.Server` with a 5-second header read timeout, a 90-second i
 | `GET` | `/healthz` | no | Liveness probe. Returns `200` with the text `ok`. |
 | `GET` | `/v1/hello` | no | Public identity and protocol handshake. |
 | `GET` | `/v1/stats` | yes | CPU, memory and uptime for the peer. |
+| `GET` | `/v1/ping` | yes | Authenticated latency probe used by peers to measure round-trip time. |
+| `POST` | `/v1/ssh` | yes + opt-in | Run a command on a peer that set `tashnet.allow_ssh`. |
 | `GET` | `/v1/messages` | yes | The peer's recent message feed. |
 | `POST` | `/v1/msg` | yes | Deliver a short message to the peer. |
 | `PUT` | `/v1/files/{name}` | yes | Upload a file into the peer's inbox. |
@@ -92,7 +96,7 @@ Errors are JSON: `{"error":"unauthorized"}` with an appropriate status. Wrong me
 {
   "protocol": 1,
   "app": "tash",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "agent_id": "a1b2c3d4e5f60718",
   "network_id": "tn-1a2b3c4d5e6f",
   "name": "atlas",
@@ -105,7 +109,15 @@ Errors are JSON: `{"error":"unauthorized"}` with an appropriate status. Wrong me
 }
 ```
 
-`location` is omitted unless a manual location in `config.json` matches the hostname or device name. A peer accepts a hello only when `app` is `tash` and `protocol` is `1`; anything else is “not a Tash agent” or “unsupported Tashnet protocol”.
+`location` is omitted when `tashnet.hide_location` is enabled or when no location is known; otherwise it is the resolved location for this device (manual `locations` overrides first, then Tailscale shared location or relay). A peer accepts a hello only when `app` is `tash` and `protocol` is `1`; anything else is “not a Tash agent” or “unsupported Tashnet protocol”.
+
+### `GET /v1/ping`
+
+Authenticated lightweight probe. Returns `200` with a small JSON object and is used by the Network page's Tashnet ping action to report round-trip latency in milliseconds. Peers without a configured Tashnet key get `401`.
+
+### `POST /v1/ssh`
+
+Opt-in remote command endpoint. The request body (max 64 KiB) is JSON such as `{"command":"uptime","timeout":15}`. The agent refuses with `401` for a wrong/missing key and `403` unless `tashnet.allow_ssh` is true; a different-network key is simply unauthorized. Commands are limited to 8192 bytes, run through the system shell (`cmd.exe /C` on Windows, `/bin/sh -c` elsewhere) without stdin, time out after `timeout` seconds (default 30, clamped 1–120), and capture at most 64 KiB each of stdout and stderr. The response is `SSHResponse` (`stdout`, `stderr`, `exit_code`, `duration_ms`); a timeout exits `124`. The Network page's `x` action prompts for a command and calls this endpoint over the encrypted tailnet. Only enable SSH on devices you intend to control remotely with the shared Tashnet key.
 
 ### `GET /v1/stats`
 
@@ -220,8 +232,10 @@ Open the Network page with `2` or `n` from the Deck.
 | --- | --- |
 | `↑` / `↓` or `j` / `k` | Select a tailnet device. |
 | `Home` / `G` | Jump to the first/last device. |
-| `Enter` | Device details, including Tashnet peer state and location. |
+| `Enter` | Device details, including Tashnet peer state, location and latency. |
 | `p` | Ping the device with `tailscale ping`. |
+| `l` | Ping a Tashnet peer and show its latency. |
+| `x` | Run a command over Tashnet SSH (the peer must enable “Allow SSH from peers”). |
 | `s` | Send a message to the selected Tashnet peer. |
 | `f` | Send a file to the selected peer's inbox. |
 | `a` | Start or stop the embedded agent. |
@@ -240,6 +254,8 @@ tash net ping    <host-or-ip> [--timeout SECONDS] [--config PATH]
 tash net stats   <ip> [--port N] [--json] [--config PATH]
 tash net message <ip> <text...> [--port N] [--from NAME] [--json] [--config PATH]
 tash net file    <ip> <local-path> [--port N] [--json] [--config PATH]
+tash net webcode [--config PATH]
+tash net websync [--on | --off] [--dry-run] [--no-files] [--every 5m] [--site URL] [--config PATH]
 tash net agent   [--ip ADDR] [--config PATH]
 ```
 
@@ -251,6 +267,7 @@ Aliases: `status`/`ls`, `key`/`keys`, `message`/`msg`/`send`, `file`/`sendfile`,
 - **stats** calls `/v1/stats` on a peer and prints or emits CPU, memory and uptime.
 - **message** posts to `/v1/msg`. Text is all remaining arguments; `--from` defaults to the configured device name.
 - **file** uploads one regular file to the peer's inbox.
+- **webcode** derives and prints your website login code from the Tashnet key. Log in with it on the Tash website, then **websync** uploads the dashboard summary to your account at `https://tashsite.pages.dev`; `--on` keeps it synced while Tash runs, `--off` stops auto-sync and `--dry-run` prints the payload without sending it.
 - **agent** runs the agent in the foreground until Ctrl+C. It requires a key, resolves the Tailscale IPv4 unless `--ip` is given, and prints the listening address, network ID and device name.
 
 Exit codes: `0` success, `1` runtime failure (including a missing/invalid key or an unreachable peer), `2` usage error.

@@ -40,18 +40,23 @@
 
 ## Highlights
 
-- **Deck**: a customizable first page of live cards: **System** (CPU, GPU and memory gauges, disk usage with C: only / D: only / combined / separate modes, load, uptime, process count, sparklines and network rates), **Tailscale**, **Tashnet**, **Docker**, **Plugin Widgets**, **Quick Actions** and **Activity**. The GPU meter sits directly under the CPU meter and degrades gracefully when no supported GPU or tool is present. Hide, show or reorder cards in Settings.
-- **Network**: Tailscale tailnet devices with online state, DERP relay, latency and shared locations; Tashnet agent controls, peer discovery, messages, file drops, key management and ping; start/stop the embedded agent from the TUI.
+- **Deck**: a customizable first page of live cards: **Status** (IPs, services/ports, devices and active alerts), **System** (CPU, GPU and memory gauges, disk usage with C: only / D: only / combined / separate modes, load, uptime, process count, sparklines and network rates), **Tailscale**, **Tashnet**, **Docker**, **Pi-hole**, **Plugin Widgets**, **Quick Actions** and **Activity**. The GPU meter sits directly under the CPU meter and degrades gracefully when no supported GPU or tool is present. Hide, show or reorder cards in Settings.
+- **Network**: Tailscale tailnet devices with online state, DERP relay, latency and shared locations; Tashnet agent controls, peer discovery, messages, file drops, key management, location sharing and opt-in SSH access; ping Tashnet devices and see their latency; start/stop the embedded agent from the TUI.
+- **Pi-hole**: a dedicated Pi-hole page with DNS blocking on/off, query summary, top domains, top clients and recent queries, backed by a Deck card. Works with Pi-hole v6 passwords and legacy v5 API tokens; configure URL and credentials in Settings.
 - **Docker**: containers, Compose stacks and images with start, stop, restart, live logs, removal and a detail view; stack rows show the Compose file and point to the Catalog for changes; auto-detects the Docker socket/daemon and Compose v2.
 - **Catalog**: 42 curated apps embedded in the binary (40 Docker Compose stacks + 2 native installers), 14 categories, search, detail pages, Compose previews, one-key install/uninstall, port-conflict checks, and **no network fetch for catalog data**.
 - **Map**: an offline, zoomable world map with embedded continent outlines (no tiles, no internet), plotting Tailscale devices and DERP relays. The projection preserves the world's aspect ratio with letterboxed ocean margins, so zoom 1 shows the whole world correctly. Locations resolve from manual config override → Tailscale shared location → nearest DERP relay. Toggle relays and labels, pan, zoom and inspect points.
 - **Tashnet**: encrypted device-to-device messaging, stats and file drops between devices that share one Tashnet network key, carried over Tailscale (WireGuard) with a derived bearer token, peer discovery, and an embedded authenticated agent with bounded read deadlines and atomic inbox file allocation.
-- **NAS**: Tashnet's shared storage space. Browse, upload, download, create folders and delete files on the local NAS or on a peer over the encrypted tailnet, with a configurable per-device quota, live folder listing and share enable/disable. Uploads are quota-checked under a per-root lock, staged to hidden temporary files and committed atomically; replacement failures preserve the original file, and incomplete usage scans are reported as errors instead of being trusted. It has its own module toggle and can be hidden like any other page.
-- **Plugins**: drop-in scripts or programs in a folder that return widgets as JSON; built-in sample plugin, enable/disable, run-now, auto-refresh, per-plugin config, timeouts and cancel/process-tree cleanup. By default plugins receive a small allowlisted environment plus `TASH_*` and manifest `env` instead of your full host environment; `plugins.inherit_env: true` passes everything through for trusted plugins. Plugins are **not sandboxed** and run with your user privileges.
-- **Settings**: themes and a multi-slot true-color theme editor, gradient accents plus a gradient color editor with live preview and hue color wheel, header hostname, footer key hints, Display controls (disk mode C: / D: / combined / separate, GPU meter, sparklines, network rates), refresh interval, compact mode, Unicode/ASCII symbols, borders, header clock with configurable format and IANA timezone (or system time), navigation bar position (left/right/top/bottom), module visibility including NAS, map options, Tashnet settings, privacy mode with per-category blur controls, plugin controls including the restricted-environment toggle, deck card reordering, user-rebindable global and NAS keys, and **Key Bindings**, all written back to `config.json`.
-- **Themes**: six built-in themes (`aurora`, `nord`, `gruvbox`, `dracula`, `solarized`, `mono`) plus your own custom themes. Press `t` any page to cycle; run `:theme editor` (or Settings → Custom theme editor) for the live true-color hue/saturation color wheel, brightness controls and 8-bit RGB channel editing covering all 16.7 million accent colors, with `s`/`[`/`]` or `1`–`6` selecting the `primary`, `secondary`, `accent`, `good`, `warn` and `bad` palette slots. Run `:gradient editor` (or Settings → Gradient colors) to customize the `gradient_from`/`gradient_to` Start and End stops with a live blended preview, `r` reset to the active theme's colors, Enter to apply and Esc to cancel. Saved themes are exported as JSON into the `themes/` folder, survive config reloads and work with `tash --theme NAME` and `tash render --themes`. TrueColor output is forced for `tash render` even when piped.
+- **NAS**: Tashnet's shared storage space. Browse, upload, download, create folders and delete files on the local NAS or on a peer over the encrypted tailnet, with a configurable per-device quota, live folder listing and share enable/disable. Open files directly from the NAS: text previews in Tash, while images/GIFs/videos/audio open in the desktop viewer, with a download fallback when no viewer exists. Create SHA-256-manifest **backups**, **restore** them after verification, run **integrity checks** against a saved baseline, and sync NAS details to your Tash website account. Uploads are quota-checked under a per-root lock, staged to hidden temporary files and committed atomically; replacement failures preserve the original file, and incomplete usage scans are reported as errors instead of being trusted. It has its own module toggle and can be hidden like any other page.
+- **Plugins**: drop-in scripts or programs in a folder that return widgets as JSON; built-in sample plugin, enable/disable, run-now, auto-refresh, per-plugin config, timeouts and cancel/process-tree cleanup. The Plugins page also lists downloadable plugins from `github.com/nypryt/Tash-Plugins` (valid plugin-format entries only) with install/remove, and plugins can extend Tash itself: add, rename or remove modules, add/rename/remove settings, add tabs and dedicated Deck cards, register custom Catalog apps, and declare permissions and concurrency. By default plugins receive a small allowlisted environment plus `TASH_*` and manifest `env` instead of your full host environment; `plugins.inherit_env: true` passes everything through for trusted plugins. Plugins are **not sandboxed** and run with your user privileges.
+- **Settings**: themes and a multi-slot true-color theme editor, gradient accents plus a gradient color editor with live preview and hue color wheel, header hostname, footer key hints, Display controls (disk mode C: / D: / combined / separate, GPU meter, sparklines, network rates), refresh interval, compact mode, Unicode/ASCII symbols, borders, header clock with configurable format and IANA timezone (or system time), navigation bar position (left/right/top/bottom), module visibility including NAS and Pi-hole, map options, Tashnet settings (location sharing, SSH), Pi-hole and Web terminal settings, privacy mode with per-category blur controls, plugin controls including the restricted-environment toggle and plugin extensions, deck card reordering, update/downgrade downloads, user-rebindable global, NAS, Pi-hole and alert keys, and **Key Bindings**, all written back to `config.json`.
+- **Themes**: seven built-in themes (`aurora`, `nord`, `gruvbox`, `dracula`, `solarized`, `mono`, and the animated **rainbow** theme) plus your own custom themes. Press `t` any page to cycle; run `:theme editor` (or Settings → Custom theme editor) for the live true-color hue/saturation color wheel, brightness controls and 8-bit RGB channel editing covering all 16.7 million accent colors, with `s`/`[`/`]` or `1`–`6` selecting the `primary`, `secondary`, `accent`, `good`, `warn` and `bad` palette slots. Run `:gradient editor` (or Settings → Gradient colors) to customize the `gradient_from`/`gradient_to` Start and End stops with a live blended preview, `r` reset to the active theme's colors, Enter to apply and Esc to cancel. Saved themes are exported as JSON into the `themes/` folder, survive config reloads and work with `tash --theme NAME` and `tash render --themes`. TrueColor output is forced for `tash render` even when piped.
+- **Alerts and Status**: the Status card and `!` alert list track failures such as NAS corruption, unexpected service or container shutdowns, Pi-hole outages and collector warnings; active alerts are also merged into Activity and shown as error toasts.
+- **About “Logo”**: press ` on the About page for the full-screen **Logo** view — cmatrix-style digital rain in the active theme with the glowing TASH wordmark centered in it.
+- **Web terminal**: `tash webterm` serves a browser terminal (xterm.js) on port 9090 over Tailscale, with keyboard and touch controls (Ctrl, Alt, Esc, Tab, arrows, paste) for phones and other devices. It can also be started from Settings → Network → Web terminal.
+- **Updates and downgrades**: check for updates on the stable or Beta channel, download source archives, or explicitly download an older version (`tash update --version …` / Settings → Updates → Download / downgrade version). Downgrades preserve your data and `config.json` keeps fields from newer versions, so re-upgrading keeps modern settings.
 - **Privacy mode**: toggle with `:privacy` or in Settings to blur emails, hostnames, locations, IP addresses, file paths, network names, file names and plugin details across every page, overlay and detail view. A `PRIVATE` badge marks the header while active, and the blur categories are individually customizable.
-- **CLI companion**: `version`, `doctor`, `render` (demo or live), `catalog`, `net`/`tashnet`, `nas`, `plugins`, `config`, `webterm`, `terms` for scripting, automation and diagnostics.
+- **CLI companion**: `version`, `doctor`, `render` (demo or live), `catalog`, `net`/`tashnet`, `nas`, `plugins`, `config`, `update`, `webterm`, `terms` for scripting, automation and diagnostics.
 - **Keyboard-first**: up to nine pages with digit keys `1`–`9`. Page numbers stay contiguous when modules are hidden, so the digits always match what is on screen. Navigation sits in a left/right sidebar or a top/bottom strip; narrow terminals collapse the sidebar into a compact strip. Includes a command palette (`:`), full help (`?`), scrollable detail overlays, prompt and confirm dialogs, wrapped footer hints and toasts. Every frame stays inside the terminal width minus its last column to avoid wrap corruption on Windows Terminal and ConPTY.
 - **Resilient collectors**: Tailscale, Docker and Tashnet are optional. If Tailscale is missing at startup, stopped, half-installed, or uninstalled while Tash is running, Tash never crashes: the Network page, Deck card and overlay report it as unavailable or offline, snapshots keep retrying gracefully, and the rest of the dashboard (Docker, Catalog, Map, Settings and plugins) keeps working.
 - **No emoji**: only monochrome Unicode symbols and box drawing, with a strict ASCII fallback (`--ascii` or `use_unicode: false`).
@@ -73,16 +78,16 @@ Release assets include a native installer executable for every supported target 
 
 ### Windows installer
 
-Native Windows installer executables are named `tash_<version>_windows_<arch>_setup.exe` — for 1.2.2:
+Native Windows installer executables are named `tash_<version>_windows_<arch>_setup.exe` — for 1.2.3:
 
-- `tash_1.2.2_windows_amd64_setup.exe`
-- `tash_1.2.2_windows_arm64_setup.exe`
-- `tash_1.2.2_windows_386_setup.exe`
+- `tash_1.2.3_windows_amd64_setup.exe`
+- `tash_1.2.3_windows_arm64_setup.exe`
+- `tash_1.2.3_windows_386_setup.exe`
 
 Run the one for your architecture from PowerShell or cmd:
 
 ```powershell
-.\tash_1.2.2_windows_amd64_setup.exe --accept-terms
+.\tash_1.2.3_windows_amd64_setup.exe --accept-terms
 ```
 
 Without `--accept-terms` the installer prints the Terms notice and asks you to type `YES`; empty input, EOF or anything not recognized as affirmative (`y`, `yes`, `yep`, `yea`, `sure`, `accept`, `accepted`, `agree`, `ok`, and similar variants, case-insensitive) cancels before any file, environment variable or PATH change is made. The installer is a self-contained native executable: it embeds `tash.exe`, `README.md`, `LICENSE.md`, `NOTICE` and `TERMS.md`. It installs `tash.exe` and the docs into `%LOCALAPPDATA%\Programs\Tash`, sets the user environment variable `TASH_HOME` to `%APPDATA%\Tash`, adds the install folder to your user `PATH` (and current session), runs the installed binary to record Terms acceptance (`tash terms --accept`) and verifies it with `tash terms --json`, and installs **Tailscale** and **Go** when they are missing (via winget, with official-download fallbacks). A failed optional tool install prints a warning with the download link; the Tash install still succeeds.
@@ -93,15 +98,15 @@ Options: `--accept-terms`, `--dir PATH` (install folder), `--home PATH` (folder 
 
 Native Unix installer executables are named `tash_<version>_<goos>_<arch>_installer`, for example:
 
-- `tash_1.2.2_linux_amd64_installer`, `tash_1.2.2_linux_arm64_installer`, `tash_1.2.2_linux_armv7_installer`
-- `tash_1.2.2_darwin_amd64_installer`, `tash_1.2.2_darwin_arm64_installer`
-- `tash_1.2.2_freebsd_amd64_installer`
+- `tash_1.2.3_linux_amd64_installer`, `tash_1.2.3_linux_arm64_installer`, `tash_1.2.3_linux_armv7_installer`
+- `tash_1.2.3_darwin_amd64_installer`, `tash_1.2.3_darwin_arm64_installer`
+- `tash_1.2.3_freebsd_amd64_installer`
 
 Make it executable if needed and run it:
 
 ```sh
-chmod +x ./tash_1.2.2_linux_amd64_installer
-./tash_1.2.2_linux_amd64_installer --accept-terms
+chmod +x ./tash_1.2.3_linux_amd64_installer
+./tash_1.2.3_linux_amd64_installer --accept-terms
 ```
 
 Without `--accept-terms` the installer asks you to accept the Terms with `[y/N]`; empty input, EOF or anything not recognized as affirmative cancels before making changes. Like the Windows installer, it embeds the Tash binary, docs and Terms and verifies the installed binary's version after copying. It installs:
@@ -113,7 +118,16 @@ Without `--accept-terms` the installer asks you to accept the Terms with `[y/N]`
 
 It also installs **Tailscale** and **Go** when missing (best effort): Homebrew cask on macOS, the official Tailscale installer script or `pkg` on Linux/FreeBSD, and official Go archives with checksum verification where available. Failures print a warning and download link without failing the Tash installation.
 
-Options: `--accept-terms`, `--dir PATH`, `--prefix PATH` (alias for `--dir`), `--home PATH`, `--skip-tailscale`, `--skip-go`, `--no-tools`, `--no-path`, `--version`, `-h`/`--help`. With `--no-path`, Tash is installed and `TASH_HOME` is exported for the current session only; shell profiles are not edited. With `--no-tools`, Tailscale and Go are not checked or installed.
+Options: `--accept-terms`, `--dir PATH`, `--prefix PATH` (alias for `--dir`), `--home PATH`, `--skip-tailscale`, `--skip-go`, `--no-tools`, `--no-path`, `--version`, `-h`/`--help`. With `--no-path`, Tash is installed and `TASH_HOME` is exported for the current session only; shell profiles are not edited. With `--no-tools`, Tailscale and Go are not checked or installed. When Tailscale or Go is missing, both installers prompt `[Y/n]` before installing each tool; `--skip-tailscale`, `--skip-go` and `--no-tools` bypass the prompts.
+
+### macOS disk images (ZAAP)
+
+Each macOS target also ships as a ZAAP-built `.dmg` disk image:
+
+- `Tash-1.2.3-darwin-amd64.dmg` — Intel Macs
+- `Tash-1.2.3-darwin-arm64.dmg` — Apple Silicon Macs
+
+Open the DMG, then drag `Tash.app` onto the `Applications` shortcut. The volume also contains `README.md`, `LICENSE.md`, `NOTICE` and `TERMS.md`. ZAAP (`scripts/zaap`) creates a compressed `hdiutil` UDZO image on macOS and a deterministic pure-Go UDIF/ISO9660 image on other hosts; see [scripts/zaap/README.md](scripts/zaap/README.md).
 
 ### Portable builds
 
@@ -174,16 +188,17 @@ See [Building & releasing](#building--releasing) for version stamping, artifact 
 
 | Area | Keys |
 | --- | --- |
-| **Global** | `1`–`9` jump to the visible page with that number (contiguous after hiding modules) · `Tab`/`Shift+Tab` cycle visible pages · `r` refresh · `t` cycle theme · `:` command palette · `?` help · `q`/`Ctrl+C` quit · `Esc` clear search / close overlay. `Tab`, `Shift+Tab`, `r`, `t`, `:`, `?` and `q` can be rebound in Settings → Key Bindings |
+| **Global** | `1`–`9` jump to the visible page with that number (contiguous after hiding modules) · `Tab`/`Shift+Tab` cycle visible pages · `r` refresh · `t` cycle theme · `/` global search · `!` alerts · `:` command palette · `?` help · `q`/`Ctrl+C` quit · `Esc` clear search / close overlay. Every key except `Ctrl+C` can be rebound in Settings → Key Bindings |
 | **Deck** | `c` Catalog · `d` Docker · `n` Network · `m` Map · `s` Settings · `p` Plugins · `:` commands |
-| **Network** | `↑`/`↓` or `j` move · `p` ping device · `Enter` details · `s` message selected peer · `f` send file · `a` start/stop Tashnet agent · `g` generate new network key · `k` show key & joining info |
+| **Network** | `↑`/`↓` or `j` move · `p` ping device · `l` Tashnet ping and latency · `x` run a command over Tashnet SSH (peer must allow SSH) · `Enter` details · `s` message selected peer · `f` send file · `a` start/stop Tashnet agent · `g` generate new network key · `k` show key & joining info |
 | **Docker** | `↑`/`↓` or `j`/`k` move · `[`/`]` or `←`/`→` switch Containers/Stacks/Images · `s` start/stop · `R` restart · `l` live logs · `d` remove (asks first) · `c` open Catalog |
 | **Catalog** | `/` search · `←`/`→` (or `c`/`C`, `h`/`l`, `[`/`]`) previous/next category · `↑`/`↓` or `j`/`k` move · `Enter` details & Compose preview · `i` install · `u` uninstall · `o` open web UI or homepage |
 | **Map** | Arrows or `h j k l` pan · `+`/`-` zoom · `a` auto-fit · `g` toggle DERP relays · `L` toggle labels · `n`/`p` next/previous point · `Enter` details |
-| **NAS** | `↑`/`↓` or `j`/`k` move · `Enter`/`→` open folder or download file · `←`/`Backspace` up one folder · `u` upload · `n` new folder · `d` delete (asks first) · `o` open local file · `p` switch local/peer · `e` or `Space` enable/disable · `a` change quota. All NAS keys except `Space` are rebindable |
-| **Plugins** | `↑`/`↓` or `j`/`k` select · `Space`/`e` enable/disable · `o` run now · `n` create sample plugin · `R` reload folder · `Enter` details |
-| **Settings** | `↑`/`↓` or `j`/`k` move · `←`/`→` or `Enter` change/cycle/adjust/run · `Space` toggle · `t` cycle theme · `Esc` back. Includes appearance (gradient accents, gradient colors editor with live preview, header hostname, footer hints), Display (disk mode, GPU meter, sparklines, network rates), clock format and timezone (system or IANA), navigation bar position (left/right/top/bottom), module visibility including NAS, privacy mode and per-category blur controls, plugins, and Key Bindings |
-| **About** | `o` repository · `d` docs · `i` issues |
+| **NAS** | `↑`/`↓` or `j`/`k` move · `Enter`/`→` open folder or preview/open file · `←`/`Backspace` up one folder · `u` upload · `n` new folder · `d` delete (asks first) · `o` open/preview selected file · `s` download to Downloads/TashNAS · `p` switch local/peer · `e` or `Space` enable/disable · `a` change quota · `b` backup with SHA-256 manifest · `v` integrity check · `w` sync NAS details to your Tash website account. All NAS keys except `Space` are rebindable |
+| **Pi-hole** | `R` refresh · `b` toggle DNS blocking · `w` open Pi-hole admin UI. Rebindable |
+| **Plugins** | `↑`/`↓` or `j`/`k` select · `Space`/`e` enable/disable · `o` run now · `n` create sample plugin · `R` reload folder · `Enter` details · catalog button/mode lists downloadable plugins from `nypryt/Tash-Plugins` with install/remove |
+| **Settings** | `↑`/`↓` or `j`/`k` move · `←`/`→` or `Enter` change/cycle/adjust/run · `Space` toggle · `t` cycle theme · `Esc` back. Includes appearance (gradient accents, gradient colors editor with live preview, header hostname, footer hints), Display (disk mode, GPU meter, sparklines, network rates), clock format and timezone (system or IANA), navigation bar position (left/right/top/bottom), module visibility including NAS and Pi-hole, Pi-hole connection, Tashnet location/SSH, Web terminal, privacy mode and per-category blur controls, plugins and plugin extensions, updates/downgrade downloads, and Key Bindings |
+| **About** | `o` website · `s` website source · `d` docs · `i` issues · `l` legal · `` ` `` toggle **Logo** (cmatrix-style rain + glowing TASH wordmark) |
 
 The **command palette** (`:`) accepts page names (`deck`, `network`, `docker`, `catalog`, `map`, `nas`, `plugins`, `settings`, `about`), actions (`refresh`, `theme`, `theme editor`, `gradient editor`, `themes`, `privacy`, `disk c`, `disk d`, `disk combined`, `disk separate`, `gpu`, `agent`, `key`, `help`, `quit`) and plugin commands (`plugin run`, `plugin sample`, `plugin reload`).
 
@@ -204,6 +219,7 @@ tash net|tashnet <command> ...        Status, key, ping, message, file, agent
 tash nas <command> ...                Info, ls, upload, download, mkdir, rm, quota, enable, disable
 tash plugins <command> ...            List, run, sample, dir
 tash config <command> ...             Path, show, validate, init, backup
+tash update [flags]                   Check, download, upgrade or downgrade Tash source
 tash webterm [flags]                  Browser terminal (xterm.js) served over Tailscale
 tash terms [--accept] [--json]        Read the Terms & Conditions and acceptance state
 tash version [--short] [--json]       Version, commit, build date and platform
@@ -255,10 +271,12 @@ tash net ping <host> [--timeout SECONDS]     tailscale ping
 tash net stats <ip> [--port N] [--json]      CPU/memory stats from a peer agent
 tash net message <ip> <text...> [--from NAME] Send a message to a peer
 tash net file <ip> <local-path>              Send a file into a peer's inbox
+tash net webcode                             Print your website login code
+tash net websync [--on|--off]                Upload the dashboard to your website account
 tash net agent [--ip ADDR]                   Run the Tashnet agent in the foreground
 ```
 
-See [docs/tashnet.md](docs/tashnet.md) for the protocol, security model and endpoints.
+Tashnet agents advertise this device's location unless `tashnet.hide_location` is on, and accept `/v1/ping` from same-network peers. Remote command execution (`POST /v1/ssh`, used by `x` on the Network page) is strictly opt-in with `tashnet.allow_ssh` and requires the shared Tashnet key. See [docs/tashnet.md](docs/tashnet.md) for the protocol, security model and endpoints.
 
 ### `tash nas`
 
@@ -269,11 +287,17 @@ tash nas upload <local> <remote> [--peer IP]                   Upload a file int
 tash nas download <remote> <local> [--peer IP]                 Download a file from the NAS
 tash nas mkdir <path> [--peer IP]                              Create a folder
 tash nas rm <path> [--recursive] [--yes] [--peer IP]           Delete a file or folder
+tash nas backup [dest.zip] [--peer IP] [--website]             Archive the NAS with a SHA-256 manifest
+tash nas restore <archive.zip> [--overwrite] [--yes]           Verify and restore a backup into the NAS
+tash nas verify [--update] [--json]                            Check for corruption / update the baseline
+tash nas website [--dry-run] [--site URL]                      Sync NAS details to your website account
 tash nas quota [SIZE] [--json]                                 Show or change the allocation (10G, 512M, 2T)
 tash nas enable | disable [--json]                             Toggle sharing this device's NAS
 ```
 
 All commands accept `--config PATH`. `tash nas` is gated like `catalog`, `net` and `plugins`: accept the Terms with `tash terms --accept` first. Quota changes and uploads are serialized per NAS root so concurrent CLI, TUI and agent operations cannot over-commit the allocation.
+
+Backups are zip archives with `tash-nas-manifest.json` recording per-file SHA-256 hashes; restore verifies every hash before writing unless `--overwrite`/`--yes` confirm replacement, and integrity verification compares the current NAS against the persisted baseline index (created/updated by backups and `tash nas verify --update`). Failures raise the `nas-corruption` alert in the dashboard.
 
 ### `tash terms`
 
@@ -290,9 +314,14 @@ tash plugins list [--json]
 tash plugins run <id> [--json]
 tash plugins sample
 tash plugins dir
+tash plugins catalog [--json]        # valid downloadable plugins from nypryt/Tash-Plugins
+tash plugins install <id>            # download and install a catalog plugin
+tash plugins remove <id>
+tash plugins config <id> [key=value ...] [--unset KEY]
+tash plugins extensions [--json]     # modules, settings, tabs, cards and apps plugins add
 ```
 
-See [docs/plugins.md](docs/plugins.md) for the manifest schema, environment policy, I/O contract and a worked example.
+The Plugins page lists local plugins plus the downloadable catalog from `github.com/nypryt/Tash-Plugins` (only entries with valid plugin-format manifests are shown; the empty state points to the catalog). Plugins can extend Tash with modules, settings, tabs, Deck cards, catalog apps, permissions and concurrency limits; `tash plugins extensions` prints what is currently contributed. See [docs/plugins.md](docs/plugins.md) for the manifest schema, extension fields, environment policy, I/O contract and a worked example.
 
 ### `tash config`
 
@@ -303,6 +332,19 @@ tash config validate [--json]
 tash config init [--force]
 tash config backup
 ```
+
+### `tash update`
+
+```sh
+tash update                            # check active channel; download source if newer
+tash update --beta                     # check the preview branch instead of main
+tash update --version 1.2.2            # download an older/newer release source by version
+tash update --ref V.1.2.1 --dest ./src # download a specific tag, branch or commit
+tash update --version 1.2.2 --check    # resolve only, do not download
+tash update --json
+```
+
+`--version` tries `V.<version>`, `v<version>` and the bare version as GitHub refs and downloads the matching source archive (default `Downloads/Tash`). Older versions are allowed for downgrades: your data is untouched and `config.json` preserves unknown fields from newer versions on save, so re-upgrading later keeps those settings. The same version/downgrade download is available in Settings → Updates → Download / downgrade version.
 
 ### `tash webterm`
 
@@ -330,15 +372,17 @@ Inside the root: `config.json`, `themes/` (custom theme JSON files), `data/` (Do
 
 Highlights of what `config.json` controls (see [docs/config.md](docs/config.md) for every field and default):
 
-- **Appearance:** `theme` (built-in name or custom theme saved in `themes/`), `compact`, `use_unicode`, `show_borders`, `show_gradient`, `gradient_from`/`gradient_to` (optional custom gradient Start/End `#RRGGBB`; empty follows the active theme), `show_host`, `show_footer_hints`, `show_clock`, `clock_format` (Go time layout presets) and `clock_timezone` (system local time when empty, or an IANA zone such as `Europe/Stockholm`), `animations`, `refresh_seconds`
+- **Appearance:** `theme` (built-in name including `rainbow`, or custom theme saved in `themes/`), `compact`, `use_unicode`, `show_borders`, `show_gradient`, `gradient_from`/`gradient_to` (optional custom gradient Start/End `#RRGGBB`; empty follows the active theme), `show_host`, `show_footer_hints`, `show_clock`, `clock_format` (Go time layout presets) and `clock_timezone` (system local time when empty, or an IANA zone such as `Europe/Stockholm`), `animations`, `refresh_seconds`, `beta_release`
 - **Display:** `display.disk_mode` (`c`, `d`, `combined` or `separate`), `display.show_gpu`, `display.show_sparklines`, `display.show_net_rates`
 - **Privacy:** `privacy.enabled` plus `privacy.email`, `privacy.hostnames`, `privacy.locations`, `privacy.ips`, `privacy.paths`, `privacy.network`, `privacy.files` and `privacy.plugins` blur toggles (all default on when privacy mode is enabled without a selection)
-- **Navigation & Modules:** `nav.position` (`left`, `right`, `top` or `bottom`); show/hide Docker, Tailscale, Tashnet, Catalog, Plugins, Map and **NAS**; visible page numbers and digit keys stay contiguous; show/hide and reorder the seven Deck cards; `auto_hide_unused`
-- **Key Bindings:** `keymap` rebinds quit (`q`), help (`?`), palette (`:`), refresh (`r`), theme (`t`), previous/next page (`tab`/`shift+tab`) and all NAS actions. NAS quota defaults to `a` so it no longer clashes with quit, and no action has to stay on its default key. Reserved navigation/editing keys and `Ctrl+C` stay fixed.
+- **Navigation & Modules:** `nav.position` (`left`, `right`, `top` or `bottom`); show/hide Docker, Tailscale, Tashnet, Catalog, Plugins, Map, **NAS** and **Pi-hole**; visible page numbers and digit keys stay contiguous; show/hide and reorder the nine Deck cards (`status`, `system`, `tailscale`, `tashnet`, `docker`, `pihole`, `plugins`, `quick`, `activity`); `auto_hide_unused`
+- **Key Bindings:** `keymap` rebinds every shortcut except `Ctrl+C` — including `alerts` (`!`), global search (`/`), catalog search, NAS actions (`nas_backup` `b`, `nas_verify` `v`, `nas_website` `w`, `nas_download` `s`, …) and Pi-hole actions. Reserved navigation/editing keys and `Ctrl+C` stay fixed.
+- **Pi-hole:** `pihole.url`, `pihole.api_token` (v5), `pihole.password` (v6), `pihole.timeout_seconds`
 - **NAS:** `nas.enabled`, `nas.quota_bytes` (default 10 GiB, clamped 1 MiB–10 TiB) and optional `nas.directory`
 - **Map:** `show_relays`, `show_labels`, `show_grid`, `auto_fit`
-- **Network & Tashnet:** probe timeout, discovery TTL, ping timeout, port, device name, auto-discovery, network key, inbox location
-- **Plugins:** folder override, default timeout, auto-run, `inherit_env` (default `false`; see [docs/plugins.md](docs/plugins.md) and [docs/config.md](docs/config.md)), `disabled_plugins`, per-plugin `plugin_config`
+- **Network & Tashnet:** probe timeout, discovery TTL, ping timeout, port, device name, auto-discovery, network key, inbox location, `hide_location` (disable location sharing), `allow_ssh` (opt-in remote commands from same-network peers)
+- **Web terminal:** `web_term.enabled`, `web_term.port` (default 9090), optional `web_term.addr`
+- **Plugins:** folder override, default timeout, auto-run, `inherit_env` (default `false`; see [docs/plugins.md](docs/plugins.md) and [docs/config.md](docs/config.md)), `disabled_plugins`, per-plugin `plugin_config` (also stores plugin-declared setting values)
 - **Locations:** manual overrides keyed by device name / MagicDNS name, resolved before Tailscale shared locations and DERP relays
 - **Terms:** `terms_accepted` / `terms_version`, written by `tash terms --accept` and the installers
 
@@ -374,7 +418,7 @@ Entry paths are resolved with symlinks evaluated and must stay inside the plugin
 
 ```
 make build                 # current platform -> ./dist/tash[.exe]
-make cross                 # all 9 targets -> ./dist (binaries, installers, portables, SHA256SUMS)
+make cross                 # all 9 targets -> ./dist (binaries, installers, portables, DMGs, SHA256SUMS)
 make validate              # verify ./dist with scripts/validate-release
 make test                  # go test ./...
 make vet                   # go vet ./...
@@ -395,7 +439,7 @@ make clean                 # remove ./dist ./bin
 | `darwin-arm64` | darwin | arm64 | Apple Silicon |
 | `freebsd-amd64` | freebsd | amd64 | Static FreeBSD binary |
 
-All builds use `CGO_ENABLED=0` and `-trimpath -ldflags "-s -w -X …"`. The single authoritative release version lives in the root `VERSION` file (currently `1.2.2`). `Makefile`, `scripts/build.ps1`, `scripts/build.sh`, `scripts/portable` and `scripts/validate-release` all consume it; `internal/version.Version` is kept in lockstep with `VERSION` and `go test ./internal/version` enforces the match. Builds stamp:
+All builds use `CGO_ENABLED=0` and `-trimpath -ldflags "-s -w -X …"`. The single authoritative release version lives in the root `VERSION` file (currently `1.2.3`). `Makefile`, `scripts/build.ps1`, `scripts/build.sh`, `scripts/portable` and `scripts/validate-release` all consume it; `internal/version.Version` is kept in lockstep with `VERSION` and `go test ./internal/version` enforces the match. Builds stamp:
 
 ```
 -X tash.dev/tash/internal/version.Version=<version>
@@ -452,7 +496,7 @@ Tash avoids cgo and ships a pure-Go binary. The minimum macOS version is whateve
 ## Project layout
 
 ```
-cmd/tash/               CLI entry point: dashboard, render, doctor, catalog, net, nas, plugins, config, terms
+cmd/tash/               CLI entry point: dashboard, render, doctor, catalog, net, nas, plugins, config, update, webterm, terms
 internal/ui/            Bubble Tea app, pages (deck, network, docker, catalog, map, nas, plugins, settings, about),
                         overlays, themes, ANSI-aware layout components and static render API
 internal/config/        config schema v2, defaults, validation, migrations, key binding normalization, atomic save

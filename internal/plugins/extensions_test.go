@@ -67,9 +67,9 @@ func TestManifestExtensionsValidation(t *testing.T) {
 	}
 
 	// Effective config merges defaults with saved values and rejects invalid values.
-	cfg.PluginConfig = map[string]map[string]any{"ext-demo": {"city": "Tokyo", "mode": "b"}}
+	cfg.PluginConfig = map[string]map[string]any{"ext-demo": {"city": "Tokyo", "mode": "b", "legacy_key": "kept"}}
 	vals := EffectiveConfig(st.Manifest, cfg, "ext-demo")
-	if vals["city"] != "Tokyo" || vals["enabled"] != true || vals["mode"] != "b" {
+	if vals["city"] != "Tokyo" || vals["enabled"] != true || vals["mode"] != "b" || vals["legacy_key"] != "kept" {
 		t.Fatalf("unexpected effective config: %#v", vals)
 	}
 	_, spec, ok := mgr.PluginSetting("ext-demo", "mode")

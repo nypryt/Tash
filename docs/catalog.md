@@ -4,6 +4,8 @@ Tash ships with an embedded catalog of **42** self-hosted apps: **40 Docker Comp
 
 The **Catalog** page lists the apps with search, category filters, details and Compose previews. Docker apps install as ordinary Compose projects you could manage by hand afterwards; system apps run a per-OS plan in your terminal.
 
+Plugins can add their own custom apps with the manifest's `catalog_apps` field (see [plugins.md](plugins.md#plugin-extensions)). Plugin apps are merged into the live Catalog after the 42 built-ins: built-in apps win on ID collisions, invalid entries are skipped, and a plugin app with no `detect` list falls back to detecting its own ID on `PATH`. Disabled or broken plugins contribute no apps.
+
 ## Apps
 
 Categories appear in this order in the Catalog page and in `tash catalog categories`.

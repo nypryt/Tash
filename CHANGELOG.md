@@ -2,6 +2,46 @@
 
 All notable changes to Tash are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow the release policy in `README.md` (patch `+0.0.1`, minor `+0.1`).
 
+## [1.2.3] - 2026-12-31
+
+### Added
+
+- **Rainbow theme**: a seventh built-in theme (`rainbow`) with an animated, continuously shifting full-hue palette — described in Settings as “VERY COOL!”. It works with `--theme rainbow`, the theme editor and all pages/overlays.
+- **Pi-hole integration**: a new Pi-hole page with DNS blocking controls, query summary, top domains, top clients and recent queries, plus a Deck card and `pihole` config (`url`, `api_token`, `password`, `timeout_seconds`). Pi-hole v6 password and legacy v5 API token auth are supported.
+- **Tashnet location and SSH**: Tashnet agents share this device's resolved location with peers unless `tashnet.hide_location` disables it; same-network peers can opt in to remote command execution with `tashnet.allow_ssh` (off by default). Devices can ping each other over Tashnet and the Network page shows latency, location and SSH availability. New agent endpoints `/v1/ping` and `/v1/ssh`.
+- **Plugin catalog**: the Plugins page and `tash plugins catalog` list downloadable plugins from `github.com/nypryt/Tash-Plugins`, keeping only entries with valid plugin-format manifests, with install/remove from the UI and CLI. The empty state explains where the catalog lives.
+- **Plugin extensibility**: plugins can add/rename/remove modules, add/rename/remove settings, add tabs, add dedicated Deck cards, register custom Catalog apps, and declare permissions and per-plugin concurrency (1–8). Disabled or broken plugins contribute nothing; plugin settings persist under `plugin_config`; plugin modules/tabs/cards/settings render dynamically across navigation, Settings, Deck and detail pages. Built-in modules, settings and the `TASH_*` environment namespace remain reserved.
+- **Installer dependency prompts**: when Tailscale or Go is missing, the Windows and Unix installers ask whether to install each tool (`[Y/n]`) instead of silently skipping or forcing installation; `--skip-tailscale`, `--skip-go` and `--no-tools` still bypass the prompts. Installer probes are injectable for tests.
+- **NAS previews and backups**: opening files in the NAS page previews text in Tash, opens images/GIFs/videos/audio in the desktop viewer, and falls back to a download or toast when no desktop viewer is available. New SHA-256-manifest NAS backup, verified restore and integrity verification (`nas_backup.go`, `tash nas backup|restore|verify`), persistent baseline index, UI actions (`b` backup, `v` verify, `s` download, `w` website sync) and website-account NAS sync (`tash nas website`, `/api/sync`).
+- **Website account integration**: Tashnet key-derived login codes (`tash net webcode`), dashboard uploads (`tash net websync`, auto-sync) and NAS summary/backup details synced to the Tash website at `https://tashsite.pages.dev` (source `github.com/nypryt/tashsite`).
+- **Status Deck card and alerts**: a new default-on **Status** card summarizes IPs, services/ports, devices (Tailscale/Tashnet/Docker), up/down state and active alerts. Alerts detect NAS corruption and unexpected service/container shutdowns across snapshots, open with `!` (rebindable), appear in Status/Activity and toast on errors.
+- **Explicit downgrade support**: `tash update --version VERSION` / `--ref REF` (and Settings → Updates → Download / downgrade version) resolves and downloads an older release source. `config.json` now preserves unknown fields from newer versions when saved, so downgrading keeps modern settings/data and re-upgrading later keeps them.
+- **Web terminal on port 9090**: `tash webterm` (Settings → Network → Web terminal) serves an xterm.js terminal bound to the machine's Tailscale address on port 9090, with keyboard and touch controls (Ctrl, Alt, Esc, Tab, arrows, paste) for phones and other devices. Token/cookie auth, origin checks, a four-session cap and fail-closed Tailscale binding are built in.
+- **ZAAP macOS disk images**: `scripts/zaap` packages the `darwin-amd64` (Intel) and `darwin-arm64` (Apple Silicon) binaries into `.dmg` images with a `Tash.app` bundle, `Applications` symlink and docs. On macOS it uses `hdiutil` UDZO with injected `tash-zaap` metadata; elsewhere it builds a deterministic pure-Go UDIF/ISO9660 DMG. Build scripts emit and checksum both DMGs and `scripts/validate-release` verifies them.
+- **About “Logo” view**: pressing ` on the About page toggles a full-screen “Logo” view: cmatrix-style digital rain in the active theme with the TASH wordmark centered and glowing. It is labelled “Logo” in the UI and footer.
+- Tests for plugin extensions/catalog/runtime UI, Pi-hole, Tashnet ping/SSH/location, NAS backups/restore/verify and previews, alerts/status card, webterm, ZAAP, update/downgrade flow, installer prompts and config downgrade preservation.
+
+### Changed
+
+- Version stamped as `1.2.3` in `VERSION`, `internal/version`, build scripts, installers, portable archives, DMGs, docs and tests.
+- Settings now include Pi-hole connection fields, Tashnet location/SSH toggles, WebTerm controls, a download/downgrade version action, plugin settings/card toggles and plugin module/setting renames, plus rebindable keys for alerts, NAS backup/verify/website/download and Pi-hole actions.
+- Global search (`/`) indexes every page, setting, app, plugin, container and dynamic plugin module; every key binding except `Ctrl+C` can be rebound.
+- NAS page shortcuts now include `b` backup, `v` verify, `w` website sync and `s` download.
+- Installer/portable release artifacts for macOS now accompany ZAAP `.dmg` images; release validation checks all 29 artifacts including both DMGs.
+- Docs updated for the new features, config fields, plugin manifest extensions, Tashnet endpoints and ZAAP.
+
+### Fixed
+
+- Demo-mode refresh no longer discards live plugin extensions/statuses, so plugin cards, settings and catalog apps keep working in demo mode.
+- NAS media previews on remote peers without a desktop viewer now download a copy to Downloads instead of failing silently; local media opens with the platform viewer and falls back to a toast when none exists.
+- Config saves keep fields unknown to the running version at top level and in nested objects, and future schema numbers are not lowered on save.
+
+### Security
+
+- Tashnet SSH remains opt-in per device (`tashnet.allow_ssh: false` by default), requires the shared-network bearer token, refuses peers on another network, caps command output and enforces timeouts.
+- Web terminal binds only to the Tailscale address by default, requires a random per-start token (query or HttpOnly cookie), checks Origin/Host, limits concurrent sessions and refuses to start outside Tailscale unless explicitly allowed.
+- Plugin catalog installations validate manifests and plugin IDs before writing into the plugins folder; plugin extensions reject reserved built-in IDs and unknown permissions.
+
 ## [1.2.2] - 2026-12-26
 
 ### Added

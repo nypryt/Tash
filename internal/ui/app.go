@@ -568,7 +568,11 @@ func (a *App) collectCmd() tea.Cmd {
 func (a *App) requestRefresh(force bool) tea.Cmd {
 	if a.demo {
 		a.now = time.Now()
+		prevPlugins := a.snap.PluginStatuses
 		a.snap = demo.Snapshot(a.now)
+		if len(prevPlugins) > 0 {
+			a.snap.PluginStatuses = prevPlugins
+		}
 		a.hist.Push(a.snap)
 		return nil
 	}
@@ -596,7 +600,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.frame++
 		if a.demo {
 			prevAlerts := a.snap.Alerts
+			prevPlugins := a.snap.PluginStatuses
 			a.snap = demo.Snapshot(t)
+			if len(prevPlugins) > 0 {
+				a.snap.PluginStatuses = prevPlugins
+			}
 			a.snap.Alerts = snapshot.MergeAlerts(snapshot.CurrentAlerts(a.snap), prevAlerts, 16)
 			a.hist.Push(a.snap)
 			return a, a.tickCmd()
@@ -935,6 +943,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case updateCheckMsg:
 		return a, a.handleUpdateCheck(msg)
+	case updateTargetMsg:
+		return a, a.handleUpdateTarget(msg)
 
 	case openErrMsg:
 		if msg.err != nil {
@@ -1568,6 +1578,8 @@ func (a *App) commitPrompt(action, value string) tea.Cmd {
 			label = "system"
 		}
 		return a.settingsChanged("Clock timezone: " + label)
+	case action == "download_version":
+		return a.downloadVersion(value)
 	case action == "set_plugin_dir":
 		dir := strings.TrimSpace(value)
 		dir = strings.Trim(dir, `"'`)
