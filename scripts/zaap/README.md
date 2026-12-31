@@ -18,6 +18,10 @@ The standalone `dist/tash_darwin_<arch>` binary, native installer and portable
 archive are still produced unchanged, and the DMG is listed in
 `dist/SHA256SUMS`.
 
+The DMG is an application disk image for mounting on macOS, not a bootable
+macOS OS installer or ISO. Trying to boot it in a VM produces a "no bootable
+disk" error; mount it and copy `Tash.app` to `/Applications` instead.
+
 The mounted volume contains:
 
 ```

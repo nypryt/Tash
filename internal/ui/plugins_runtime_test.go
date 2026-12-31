@@ -83,12 +83,35 @@ func TestPluginModulePageTabsAndNav(t *testing.T) {
 	if strings.Contains(out, "Monday") {
 		t.Errorf("second tab widget should not appear on first tab:\n%s", out)
 	}
+	for _, unwanted := range []string{"plugin ext-demo", "plugin module", "Module weather"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("module view still shows plugin metadata %q:\n%s", unwanted, out)
+		}
+	}
 	if cmd := a.updatePluginModule(tea.KeyMsg{Type: tea.KeyRight}, m); cmd != nil {
 		t.Fatalf("tab switch returned unexpected command")
 	}
 	out = ansi.Strip(strings.Join(a.viewPluginModule(m, 120, 30), "\n"))
 	if !strings.Contains(out, "Monday") || strings.Contains(out, "Temperature") {
 		t.Errorf("tab switch did not change widgets:\n%s", out)
+	}
+}
+
+func TestPluginModuleShowsUntabbedWidgets(t *testing.T) {
+	a, st := runtimeExtensionApp(t)
+	st.Last.Widgets = append(st.Last.Widgets, plugins.Widget{
+		Title: "Alert", Value: "none", Status: "ok", Tab: "",
+	})
+	a.snap.PluginStatuses = []plugins.PluginStatus{st}
+	m, ok := a.pluginModuleAt(PagePluginModuleBase)
+	if !ok {
+		t.Fatal("plugin module page not found")
+	}
+	out := ansi.Strip(strings.Join(a.viewPluginModule(m, 100, 24), "\n"))
+	for _, want := range []string{"Temperature", "21°C", "Alert", "none"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("module view missing %q:\n%s", want, out)
+		}
 	}
 }
 
@@ -106,9 +129,12 @@ func TestPluginDeckCardSettingsAndCatalog(t *testing.T) {
 	if !foundCard {
 		t.Fatalf("plugin deck card missing from %v", cards)
 	}
-	title, _, body := a.deckCardContent("plugin:ext-demo:now", 50)
+	title, meta, body := a.deckCardContent("plugin:ext-demo:now", 50)
 	if !strings.Contains(ansi.Strip(title), "Weather Now") {
 		t.Errorf("card title = %q", ansi.Strip(title))
+	}
+	if strings.TrimSpace(ansi.Strip(meta)) != "" {
+		t.Errorf("plugin card still shows plugin metadata %q", ansi.Strip(meta))
 	}
 	if !strings.Contains(ansi.Strip(strings.Join(body, "\n")), "21°C") {
 		t.Errorf("plugin card body missing widget value: %v", body)
@@ -131,6 +157,14 @@ func TestPluginDeckCardSettingsAndCatalog(t *testing.T) {
 	}
 	if byID["mod_docker"].label != "Containers" {
 		t.Errorf("renamed module row label = %q", byID["mod_docker"].label)
+	}
+	if desc := byID["card_plugin:ext-demo:now"].desc; strings.Contains(desc, "Ext Demo") || strings.Contains(desc, "plugin") {
+		t.Errorf("plugin card setting still shows plugin metadata: %q", desc)
+	}
+	for _, id := range []string{"plugin:ext-demo:city", "plugin:ext-demo:units"} {
+		if desc := byID[id].desc; strings.Contains(desc, "Ext Demo") || strings.Contains(desc, "plugin") {
+			t.Errorf("%s setting still shows plugin metadata: %q", id, desc)
+		}
 	}
 
 	// Toggle bool setting and choice/number adjustments persist into PluginConfig.

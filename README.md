@@ -127,7 +127,7 @@ Each macOS target also ships as a ZAAP-built `.dmg` disk image:
 - `Tash-1.2.3-darwin-amd64.dmg` — Intel Macs
 - `Tash-1.2.3-darwin-arm64.dmg` — Apple Silicon Macs
 
-Open the DMG, then drag `Tash.app` onto the `Applications` shortcut. The volume also contains `README.md`, `LICENSE.md`, `NOTICE` and `TERMS.md`. ZAAP (`scripts/zaap`) creates a compressed `hdiutil` UDZO image on macOS and a deterministic pure-Go UDIF/ISO9660 image on other hosts; see [scripts/zaap/README.md](scripts/zaap/README.md).
+Open the DMG, then drag `Tash.app` onto the `Applications` shortcut. The volume also contains `README.md`, `LICENSE.md`, `NOTICE` and `TERMS.md`. The DMG is an application disk image, **not** a bootable macOS OS installer; booting it as a virtual machine disk will report that no bootable disk was found. ZAAP (`scripts/zaap`) creates a compressed `hdiutil` UDZO image on macOS and a deterministic pure-Go UDIF/ISO9660 image on other hosts; see [scripts/zaap/README.md](scripts/zaap/README.md).
 
 ### Portable builds
 

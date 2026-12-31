@@ -110,8 +110,6 @@ func (a *App) viewPluginModule(m plugins.ExtensionModule, width, height int) []s
 		title = a.sym("◆", "*")
 	}
 	body = append(body, boldFG(p.Primary).Render(title+" "+m.Name))
-	sub := "Module " + m.ID + " · plugin " + m.PluginID
-	body = append(body, fg(p.Faint).Render(a.trunc(sub, inner)))
 	if m.Description != "" {
 		for _, l := range wrapText(m.Description, maxInt(8, inner)) {
 			body = append(body, fg(p.Muted).Render(l))
@@ -121,8 +119,8 @@ func (a *App) viewPluginModule(m plugins.ExtensionModule, width, height int) []s
 
 	st, ok := a.pluginStatusByID(m.PluginID)
 	if !ok || st.Broken || !st.Enabled {
-		body = append(body, a.styleWarn("Plugin "+m.PluginID+" is disabled or unavailable — enable it on the Plugins page."))
-		return a.box(m.Name, "plugin module", width, true, fitLines(body, bodyH), bodyH)
+		body = append(body, a.styleWarn("This module is unavailable — enable its plugin on the Plugins page."))
+		return a.box(m.Name, "", width, true, fitLines(body, bodyH), bodyH)
 	}
 	word, status := a.pluginStateInfo(st)
 	statusLine := a.statusPill(word, status)
@@ -154,14 +152,15 @@ func (a *App) viewPluginModule(m plugins.ExtensionModule, width, height int) []s
 	// Collect the widget lines for the selected tab (or all widgets when the
 	// plugin declares no tabs). Tabs also let plugins group widgets that are
 	// matched by Tab id or display name.
+	contentY := len(body)
 	var widgets []plugins.Widget
-	selectedID, selectedName := "", ""
 	if tabIdx >= 0 {
 		tab := tabs[tabIdx]
-		selectedID, selectedName = tab.ID, tab.Name
 		for _, wd := range st.Last.Widgets {
-			if strings.EqualFold(strings.TrimSpace(wd.Tab), selectedID) ||
-				(selectedName != "" && strings.EqualFold(strings.TrimSpace(wd.Tab), selectedName)) {
+			wt := strings.TrimSpace(wd.Tab)
+			if wt == "" ||
+				strings.EqualFold(wt, tab.ID) ||
+				(tab.Name != "" && strings.EqualFold(wt, tab.Name)) {
 				widgets = append(widgets, wd)
 			}
 		}
@@ -195,10 +194,6 @@ func (a *App) viewPluginModule(m plugins.ExtensionModule, width, height int) []s
 	}
 
 	// Scroll the widget content below the fixed header rows.
-	contentY := 0
-	for contentY < len(body) && contentY < 6 {
-		contentY++
-	}
 	maxScroll := maxInt(0, len(body)-bodyH)
 	a.pluginModuleScroll = clampInt(a.pluginModuleScroll, 0, maxScroll)
 	visible := body
@@ -214,7 +209,7 @@ func (a *App) viewPluginModule(m plugins.ExtensionModule, width, height int) []s
 		}
 		visible = append(append([]string{}, head...), tail...)
 	}
-	meta := "plugin module"
+	meta := ""
 	if len(tabs) > 1 {
 		meta = fmt.Sprintf("tab %d/%d · ← → switch", tabIdx+1, len(tabs))
 	}

@@ -268,9 +268,9 @@ func (a *App) settingItems() []settingItem {
 	for _, card := range a.pluginExtensions().Cards {
 		id := extensionCardID(card.PluginID, card.ID)
 		shown := !plugins.CardHidden(c, card.PluginID, card.ID)
-		desc := "Deck card added by plugin " + card.PluginName + "."
-		if card.Description != "" {
-			desc += " " + card.Description
+		desc := card.Description
+		if desc == "" {
+			desc = "Custom Deck card."
 		}
 		add(settingItem{kind: setToggle, id: "card_" + id, label: card.Title, value: boolLabel(shown), status: boolStatus(shown),
 			desc: desc, hint: "space toggle"})
@@ -421,9 +421,7 @@ func (a *App) settingItems() []settingItem {
 			id := pluginSettingID(s.PluginID, s.ID)
 			desc := s.Description
 			if desc == "" {
-				desc = "Setting added by plugin " + s.PluginName + "."
-			} else {
-				desc += " (plugin " + s.PluginName + ")"
+				desc = "Custom setting."
 			}
 			switch s.Type {
 			case "bool":

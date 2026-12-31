@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"tash.dev/tash/internal/catalog"
 	"tash.dev/tash/internal/plugins"
 )
@@ -261,7 +263,6 @@ func (a *App) pluginCardContent(id string, w int) (title, meta string, body []st
 		return a.sym("◆", "*") + " Plugin card", "unavailable", []string{a.styleMuted("This plugin card is no longer provided by an enabled plugin.")}
 	}
 	title = a.sym("◆", "*") + " " + card.Title
-	meta = card.PluginName
 	var b []string
 	// Locate the plugin's latest output and pick the widget named by the card
 	// (matching title or id), otherwise the first widget.
@@ -301,9 +302,18 @@ func (a *App) pluginCardContent(id string, w int) (title, meta string, body []st
 	}
 	col := a.statusColor(widget.Status)
 	if widget.Title != "" {
-		b = append(b, alignLR(
-			boldFG(p.Text).Render(a.trunc(widget.Title, maxInt(4, w-12))),
-			boldFG(col).Render(a.trunc(widget.Value, maxInt(4, 12))), w))
+		val := a.trunc(widget.Value, maxInt(4, w))
+		title := a.trunc(widget.Title, maxInt(4, w))
+		if ansi.StringWidth(title)+ansi.StringWidth(val)+1 <= w {
+			b = append(b, alignLR(
+				boldFG(p.Text).Render(title),
+				boldFG(col).Render(val), w))
+		} else {
+			b = append(b, boldFG(p.Text).Render(title))
+			if val != "" {
+				b = append(b, boldFG(col).Render(val))
+			}
+		}
 	} else {
 		b = append(b, boldFG(col).Render(a.trunc(widget.Value, maxInt(4, w))))
 	}
