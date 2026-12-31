@@ -160,10 +160,7 @@ func (a *App) aboutLogoLines(w, h int) []string {
 			continue
 		}
 		if y == top+len(art)+1 && h >= top+len(art)+3 {
-			label := "` Logo · press ` or esc to close"
-			if len([]rune(label)) > w {
-				label = "` Logo"
-			}
+			label := "Logo"
 			padL := maxInt(0, (w-len([]rune(label)))/2)
 			padR := maxInt(0, w-padL-len([]rune(label)))
 			out = append(out, bgLine(y, 0, padL)+fg(p.Muted).Render(label)+bgLine(y, padL+len([]rune(label)), padR))
