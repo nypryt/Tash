@@ -16,6 +16,7 @@ import (
 type probeCacheEntry struct {
 	hello   Hello
 	latency time.Duration
+	stats   *Stats
 	errText string
 	at      time.Time
 }
@@ -127,11 +128,19 @@ func Discover(ctx context.Context, cfg config.Config, ts tailscale.Status) []Pee
 	type outcome struct {
 		hello   *Hello
 		latency time.Duration
+		stats   *Stats
 		errText string
 	}
 	outcomes := make([]outcome, len(targets))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 12)
+	statsTimeout := timeout * 3
+	if statsTimeout < 1200*time.Millisecond {
+		statsTimeout = 1200 * time.Millisecond
+	}
+	if statsTimeout > 4*time.Second {
+		statsTimeout = 4 * time.Second
+	}
 
 	for i := range targets {
 		t := targets[i]
@@ -140,7 +149,7 @@ func Discover(ctx context.Context, cfg config.Config, ts tailscale.Status) []Pee
 				outcomes[i] = outcome{errText: e.errText}
 			} else {
 				h := e.hello
-				outcomes[i] = outcome{hello: &h, latency: e.latency}
+				outcomes[i] = outcome{hello: &h, latency: e.latency, stats: e.stats}
 			}
 			continue
 		}
@@ -160,8 +169,17 @@ func Discover(ctx context.Context, cfg config.Config, ts tailscale.Status) []Pee
 				outcomes[i] = outcome{errText: err.Error()}
 				return
 			}
-			cacheStore(ck, probeCacheEntry{hello: *h, latency: lat, at: time.Now()})
-			outcomes[i] = outcome{hello: h, latency: lat}
+			// Same-network peers also share live performance, storage and NAS
+			// usage through the authenticated stats endpoint. A stats failure
+			// must never hide the peer itself.
+			var stats *Stats
+			if h.NetworkID == localID {
+				if st, serr := FetchStats(ctx, ip, h.Port, cfg.Tashnet.Key, statsTimeout); serr == nil && st != nil {
+					stats = st
+				}
+			}
+			cacheStore(ck, probeCacheEntry{hello: *h, latency: lat, stats: stats, at: time.Now()})
+			outcomes[i] = outcome{hello: h, latency: lat, stats: stats}
 		}(i, t.ip, t.ck)
 	}
 	wg.Wait()
@@ -199,6 +217,24 @@ func Discover(ctx context.Context, cfg config.Config, ts tailscale.Status) []Pee
 		if h.Location != nil && !h.Location.Zero() && h.Location.Valid() {
 			loc := *h.Location
 			p.Location = &loc
+		}
+		if o.stats != nil && p.SameNetwork {
+			st := o.stats
+			p.Performance = &Performance{
+				Uptime: st.Uptime, CPUPercent: st.CPUPercent,
+				CPUCores: st.CPUCores, CPUModel: st.CPUModel, Procs: st.Procs,
+				MemPercent: st.MemPercent, MemUsed: st.MemUsed, MemTotal: st.MemTotal,
+				SwapUsed: st.SwapUsed, SwapTotal: st.SwapTotal,
+				Load1: st.Load1, Load5: st.Load5, Load15: st.Load15,
+				LoadSupported: st.LoadSupported, NetRx: st.NetRx, NetTx: st.NetTx,
+			}
+			if len(st.Disks) > 0 {
+				p.Storage = append([]DiskUsage(nil), st.Disks...)
+			}
+			if st.NAS != nil {
+				nas := *st.NAS
+				p.NAS = &nas
+			}
 		}
 		peers = append(peers, p)
 	}

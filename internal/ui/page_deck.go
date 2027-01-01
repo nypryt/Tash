@@ -410,12 +410,16 @@ func (a *App) statusServices() []statusService {
 		}
 		out = append(out, statusService{Name: "Tashnet", Addr: fmt.Sprintf(":%d", port), Status: st, Detail: detail})
 	}
-	if cfg.NAS.Enabled {
+	if cfg.Modules.NAS {
 		st, detail := "ok", "shared"
 		if !cfg.NAS.Enabled {
 			st, detail = "muted", "disabled"
 		}
-		out = append(out, statusService{Name: "NAS", Addr: fmt.Sprintf(":%d", cfg.Tashnet.Port), Status: st, Detail: detail})
+		addr := ""
+		if cfg.NAS.Enabled {
+			addr = fmt.Sprintf(":%d", cfg.Tashnet.Port)
+		}
+		out = append(out, statusService{Name: "NAS", Addr: addr, Status: st, Detail: detail})
 	}
 	if cfg.WebTerm.Enabled {
 		port := cfg.WebTerm.Port
@@ -428,29 +432,43 @@ func (a *App) statusServices() []statusService {
 		}
 		out = append(out, statusService{Name: "Web terminal", Addr: fmt.Sprintf(":%d", port), Status: st, Detail: "browser terminal"})
 	}
-	// Other listening sockets, with process names when available.
-	known := map[int]bool{}
+	// Other listening sockets, with process names when available. Deduplicate
+	// against our own services per protocol+port so a TCP and UDP socket on
+	// the same port are both listed rather than dropped together.
+	known := map[string]bool{}
 	if cfg.Tashnet.Port > 0 {
-		known[cfg.Tashnet.Port] = true
+		known[fmt.Sprintf("tcp:%d", cfg.Tashnet.Port)] = true
 	}
 	if cfg.WebTerm.Enabled && cfg.WebTerm.Port > 0 {
-		known[cfg.WebTerm.Port] = true
+		known[fmt.Sprintf("tcp:%d", cfg.WebTerm.Port)] = true
 	}
 	for _, p := range snap.Sys.Listening {
-		if known[p.Port] {
+		if p.Port <= 0 {
 			continue
 		}
-		known[p.Port] = true
-		label := p.Process
-		if label == "" {
-			label = "listening"
-		}
-		proto := strings.ToLower(p.Proto)
+		proto := strings.ToLower(strings.TrimSpace(p.Proto))
 		if proto == "" {
 			proto = "tcp"
 		}
+		key := fmt.Sprintf("%s:%d", proto, p.Port)
+		if known[key] {
+			continue
+		}
+		known[key] = true
+		label := strings.TrimSpace(p.Process)
+		if label == "" {
+			label = "listening"
+		}
+		addr := fmt.Sprintf(":%d/%s", p.Port, proto)
+		if bind := strings.TrimSpace(p.Address); bind != "" && bind != "0.0.0.0" && bind != "::" && bind != "*" {
+			addr = fmt.Sprintf("%s:%d/%s", bind, p.Port, proto)
+		}
+		detail := "listening"
+		if p.PID > 0 {
+			detail += fmt.Sprintf(" · pid %d", p.PID)
+		}
 		out = append(out, statusService{
-			Name: label, Addr: fmt.Sprintf(":%d/%s", p.Port, proto), Status: "ok", Detail: "listening",
+			Name: label, Addr: addr, Status: "ok", Detail: detail,
 		})
 	}
 	return out

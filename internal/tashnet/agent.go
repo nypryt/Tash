@@ -100,15 +100,20 @@ func withDeadlineBody(w http.ResponseWriter, r *http.Request, idle time.Duration
 
 // Controller runs the embedded Tashnet agent inside the TUI or a CLI server.
 type Controller struct {
-	runMu    sync.Mutex
-	msgMu    sync.Mutex
-	server   *http.Server
-	listener net.Listener
+	runMu     sync.Mutex
+	msgMu     sync.Mutex
+	server    *http.Server
+	listener  net.Listener
 	serveDone chan struct{}
-	running  bool
-	addr     string
-	started  time.Time
-	messages []Message
+	running   bool
+	addr      string
+	started   time.Time
+	messages  []Message
+
+	statsMu    sync.RWMutex
+	stats      *Stats
+	statsReady chan struct{}
+	statsSeq   uint64
 }
 
 func NewController() *Controller { return &Controller{} }
@@ -157,6 +162,16 @@ func (c *Controller) Start(ctx context.Context, cfg config.Config, bindIP string
 	c.started = time.Now()
 	c.running = true
 
+	// Prime and periodically refresh the peer-facing stats snapshot in the
+	// background so /v1/stats answers immediately even when a full system
+	// collection is slow on a busy host.
+	c.statsMu.Lock()
+	c.statsSeq++
+	statsSeq := c.statsSeq
+	c.stats = nil
+	c.statsReady = make(chan struct{})
+	c.statsMu.Unlock()
+
 	go func() {
 		serveErr := srv.Serve(ln)
 		close(done)
@@ -171,6 +186,7 @@ func (c *Controller) Start(ctx context.Context, cfg config.Config, bindIP string
 		c.runMu.Unlock()
 		_ = serveErr
 	}()
+	go c.refreshStatsLoop(ctx, cfg, done, statsSeq)
 	// Canceling the context passed to Start performs a graceful shutdown.
 	go func() {
 		select {
@@ -273,6 +289,132 @@ func (c *Controller) appendLocked(m Message) {
 	}
 }
 
+// buildPeerStats assembles the peer-facing stats snapshot. quick skips the
+// slower disk/swap/load/network probes for use as a last-resort fallback.
+func buildPeerStats(ctx context.Context, cfg config.Config, quick bool) Stats {
+	var info sysinfo.Info
+	if quick {
+		info = sysinfo.CollectQuick(ctx)
+	} else {
+		info = sysinfo.CollectPeer(ctx)
+	}
+	stats := Stats{
+		Uptime:        info.Uptime,
+		CPUPercent:    info.CPUPercent,
+		CPUCores:      info.CPUCores,
+		CPUModel:      info.CPUModel,
+		Procs:         info.Procs,
+		MemPercent:    info.MemPercent,
+		MemUsed:       info.MemUsed,
+		MemTotal:      info.MemTotal,
+		SwapUsed:      info.SwapUsed,
+		SwapTotal:     info.SwapTotal,
+		Load1:         info.Load1,
+		Load5:         info.Load5,
+		Load15:        info.Load15,
+		LoadSupported: info.LoadSupported,
+		NetRx:         info.NetRx,
+		NetTx:         info.NetTx,
+	}
+	for _, d := range info.Disks {
+		stats.Disks = append(stats.Disks, DiskUsage{Mount: d.Mount, Used: d.Used, Total: d.Total, Percent: d.Percent})
+	}
+	if cfg.Modules.NAS {
+		if cfg.NAS.Enabled {
+			if nas, err := LocalNASInfo(cfg); err == nil {
+				stats.NAS = &nas
+			}
+		} else {
+			// Disabled NAS needs no directory walk or folder creation; peers
+			// still see that the module exists and is switched off.
+			quota := cfg.NAS.QuotaBytes
+			if quota <= 0 {
+				quota = config.DefaultNASQuotaBytes
+			}
+			stats.NAS = &NASInfo{Enabled: false, QuotaBytes: quota, FreeBytes: quota}
+		}
+	}
+	return stats
+}
+
+func (c *Controller) refreshStats(ctx context.Context, cfg config.Config, seq uint64) {
+	st := buildPeerStats(ctx, cfg, false)
+	if ctx.Err() != nil {
+		return
+	}
+	c.statsMu.Lock()
+	if c.statsSeq == seq {
+		c.stats = &st
+		if c.statsReady != nil {
+			select {
+			case <-c.statsReady:
+			default:
+				close(c.statsReady)
+			}
+		}
+	}
+	c.statsMu.Unlock()
+}
+
+func (c *Controller) refreshStatsLoop(ctx context.Context, cfg config.Config, done <-chan struct{}, seq uint64) {
+	loopCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-done:
+			cancel()
+		case <-loopCtx.Done():
+		}
+	}()
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	c.refreshStats(loopCtx, cfg, seq)
+	for {
+		select {
+		case <-loopCtx.Done():
+			return
+		case <-ticker.C:
+			c.refreshStats(loopCtx, cfg, seq)
+		}
+	}
+}
+
+// statsFor serves the cached snapshot when available, briefly waits for the
+// first background collection, and falls back to a fast best-effort snapshot
+// so stats requests stay bounded even on a loaded host.
+func (c *Controller) statsFor(ctx context.Context, hello Hello, cfg config.Config) Stats {
+	c.statsMu.RLock()
+	st := c.stats
+	ready := c.statsReady
+	c.statsMu.RUnlock()
+	use := func(s *Stats) Stats {
+		out := *s
+		out.Hello = hello
+		return out
+	}
+	if st != nil {
+		return use(st)
+	}
+	if ready != nil {
+		timer := time.NewTimer(700 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-ready:
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+		c.statsMu.RLock()
+		st = c.stats
+		c.statsMu.RUnlock()
+		if st != nil {
+			return use(st)
+		}
+	}
+	out := buildPeerStats(ctx, cfg, true)
+	out.Hello = hello
+	return out
+}
+
 func (c *Controller) routes(cfg config.Config) http.Handler {
 	mux := http.NewServeMux()
 	token := AuthToken(cfg.Tashnet.Key)
@@ -329,15 +471,7 @@ func (c *Controller) routes(cfg config.Config) http.Handler {
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
-		info := sysinfo.CollectQuick(r.Context())
-		writeJSON(w, http.StatusOK, Stats{
-			Hello:      hello(),
-			Uptime:     info.Uptime,
-			CPUPercent: info.CPUPercent,
-			MemPercent: info.MemPercent,
-			MemUsed:    info.MemUsed,
-			MemTotal:   info.MemTotal,
-		})
+		writeJSON(w, http.StatusOK, c.statsFor(r.Context(), hello(), cfg))
 	})
 
 	mux.HandleFunc("/v1/ping", func(w http.ResponseWriter, r *http.Request) {

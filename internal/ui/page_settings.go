@@ -178,6 +178,9 @@ func (a *App) settingItems() []settingItem {
 		desc: "Open the true-color theme editor: pick any hue and saturation on the color wheel, adjust brightness, or edit 8-bit RGB channels directly for any of the 16.7 million accent colors. Enter saves the theme as a JSON file in the themes folder and applies it immediately."})
 	add(settingItem{kind: setAction, id: "themes_folder", label: "Custom themes folder", value: "Open",
 		desc: "Open the folder containing your exported custom theme JSON files. Each file stores a name, accent color and optional per-slot overrides. Built-in names are reserved."})
+	add(settingItem{kind: setChoice, id: "ui_scale", label: "Resolution scale", value: fmt.Sprintf("%d%%", a.uiScale()),
+		desc: "Scale the interface layout like display scaling in Windows: 75%, 80%, 90%, 100%, 110%, 120%, 125%, 150%, 175% and 200%. Higher values widen the navigation sidebar and add panel padding and breathing room; lower values tighten the layout so more content fits. Terminal font size is controlled by your terminal, not Tash.",
+		hint: "← / → 75% … 200%"})
 	add(settingItem{kind: setToggle, id: "compact", label: "Compact layout", value: boolLabel(c.Compact), status: boolStatus(c.Compact),
 		desc: "Removes padding inside panel borders so tables and cards fit more rows in small terminals."})
 	add(settingItem{kind: setToggle, id: "unicode", label: "Unicode symbols", value: boolLabel(c.UseUnicode), status: boolStatus(c.UseUnicode),
@@ -857,6 +860,28 @@ func (a *App) chooseSetting(id string, dir int) tea.Cmd {
 		}
 		a.cfg.Theme = cycleChoice(themes, a.cfg.Theme, dir)
 		return a.settingsChanged("Theme: " + titleCase(a.cfg.Theme))
+	case "ui_scale":
+		cur := a.uiScale()
+		next := cur
+		if dir > 0 {
+			next = config.MaxUIScale
+			for _, v := range config.UIScalePresets {
+				if v > cur {
+					next = v
+					break
+				}
+			}
+		} else {
+			next = config.MinUIScale
+			for i := len(config.UIScalePresets) - 1; i >= 0; i-- {
+				if config.UIScalePresets[i] < cur {
+					next = config.UIScalePresets[i]
+					break
+				}
+			}
+		}
+		a.cfg.UIScale = next
+		return a.settingsChanged(fmt.Sprintf("Resolution scale: %d%%", next))
 	case "disk_mode":
 		a.cfg.Display.DiskMode = cycleChoice(config.DiskModes, a.cfg.Display.DiskMode, dir)
 		return a.settingsChanged("Disk display: " + config.DiskModeLabel(a.cfg.Display.DiskMode))

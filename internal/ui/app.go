@@ -1127,24 +1127,74 @@ func (a *App) runGlobalAction(id string) tea.Cmd {
 	return nil
 }
 
+// pageActionIDs returns every rebindable action scoped to the active page.
+func (a *App) pageActionIDs() []string {
+	if _, ok := a.pluginModuleAt(a.active); ok {
+		return []string{"plugin_module_run", "plugin_module_tab_prev", "plugin_module_tab_next", "plugin_module_back"}
+	}
+	switch a.active {
+	case PageDeck:
+		return []string{"deck_catalog", "deck_docker", "deck_network", "deck_map", "deck_settings", "deck_plugins"}
+	case PageNetwork:
+		return []string{"network_ping", "network_message", "network_file", "network_agent", "network_newkey", "network_key", "network_catalog", "network_tashnet_ping", "network_ssh", "network_details"}
+	case PageDocker:
+		return []string{"docker_prev_tab", "docker_next_tab", "docker_details", "docker_toggle", "docker_restart", "docker_logs", "docker_remove", "docker_catalog"}
+	case PageCatalog:
+		return []string{"catalog_search", "catalog_prev_category", "catalog_next_category", "catalog_details", "catalog_install", "catalog_uninstall", "catalog_open"}
+	case PageMap:
+		return []string{"map_fit", "map_relays", "map_labels", "map_zoom_in", "map_zoom_out", "map_next", "map_prev", "map_details"}
+	case PageNAS:
+		return []string{"nas_quota", "nas_upload", "nas_newdir", "nas_delete", "nas_open", "nas_download", "nas_device", "nas_toggle", "nas_backup", "nas_verify", "nas_website"}
+	case PagePlugins:
+		if a.pluginCatalogMode {
+			return []string{"plugins_catalog_install", "plugins_catalog_remove", "plugins_reload", "plugins_sample", "plugins_catalog"}
+		}
+		return []string{"plugins_toggle", "plugins_run", "plugins_sample", "plugins_reload", "plugins_remove", "plugins_catalog", "plugins_details"}
+	case PagePiHole:
+		return []string{"pihole_refresh", "pihole_toggle", "pihole_open"}
+	case PageAbout:
+		return []string{"about_website", "about_source", "about_docs", "about_issues", "about_terms", "about_logo"}
+	case PageSettings:
+		return []string{"settings_card_up", "settings_card_down"}
+	}
+	return nil
+}
+
 // pageActionForKey returns the page-scoped action bound to key on the active
 // page, if any.
 func (a *App) pageActionForKey(key string) string {
-	var ids []string
-	switch a.active {
-	case PageCatalog:
-		ids = []string{"catalog_search"}
-	case PageNAS:
-		ids = []string{"nas_quota", "nas_upload", "nas_newdir", "nas_delete", "nas_open", "nas_device", "nas_toggle"}
-	case PagePiHole:
-		ids = []string{"pihole_refresh", "pihole_toggle", "pihole_open"}
-	}
-	for _, id := range ids {
+	for _, id := range a.pageActionIDs() {
 		if keyMatches(a.cfg.Key(id), key) {
 			return id
 		}
 	}
 	return ""
+}
+
+// keyMsgNamed builds a synthetic key event for dispatching a page action's
+// canonical key into the page's existing key handler.
+func keyMsgNamed(k string) tea.KeyMsg {
+	switch k {
+	case "enter":
+		return tea.KeyMsg{Type: tea.KeyEnter}
+	case "esc":
+		return tea.KeyMsg{Type: tea.KeyEsc}
+	case "tab":
+		return tea.KeyMsg{Type: tea.KeyTab}
+	case " ", "space":
+		return tea.KeyMsg{Type: tea.KeySpace}
+	case "backspace":
+		return tea.KeyMsg{Type: tea.KeyBackspace}
+	case "up":
+		return tea.KeyMsg{Type: tea.KeyUp}
+	case "down":
+		return tea.KeyMsg{Type: tea.KeyDown}
+	case "left":
+		return tea.KeyMsg{Type: tea.KeyLeft}
+	case "right":
+		return tea.KeyMsg{Type: tea.KeyRight}
+	}
+	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
 }
 
 // runPageAction executes a page-scoped bound action by its action ID.
@@ -1153,10 +1203,35 @@ func (a *App) runPageAction(id string) tea.Cmd {
 	case "catalog_search":
 		a.openPrompt("Search Catalog", "Type part of an app name, tagline, tag or description. Leave empty to show every app.", a.catQuery, "catalog_search")
 		return nil
-	case "nas_quota", "nas_upload", "nas_newdir", "nas_delete", "nas_open", "nas_device", "nas_toggle":
+	case "nas_quota", "nas_upload", "nas_newdir", "nas_delete", "nas_open", "nas_download", "nas_device", "nas_toggle", "nas_backup", "nas_verify", "nas_website":
 		return a.runNASAction(id)
 	case "pihole_refresh", "pihole_toggle", "pihole_open":
 		return a.runPiHoleAction(id)
+	}
+	canonical := config.DefaultKeymap()[id]
+	if m, ok := a.pluginModuleAt(a.active); ok {
+		switch id {
+		case "plugin_module_run", "plugin_module_tab_prev", "plugin_module_tab_next", "plugin_module_back":
+			return a.updatePluginModule(keyMsgNamed(canonical), m)
+		}
+	}
+	switch a.active {
+	case PageDeck:
+		return a.updateDeck(canonical)
+	case PageNetwork:
+		return a.updateNetwork(keyMsgNamed(canonical))
+	case PageDocker:
+		return a.updateDocker(canonical)
+	case PageCatalog:
+		return a.updateCatalog(keyMsgNamed(canonical))
+	case PageMap:
+		return a.updateMap(keyMsgNamed(canonical))
+	case PagePlugins:
+		return a.updatePlugins(canonical)
+	case PageAbout:
+		return a.updateAbout(canonical)
+	case PageSettings:
+		return a.updateSettings(keyMsgNamed(canonical))
 	}
 	return nil
 }
@@ -1298,10 +1373,8 @@ func (a *App) overlayMainWidth() int {
 	if a.width <= 0 {
 		w = 120
 	}
-	if w >= 92 && a.width > 0 {
-		w -= 23
-	} else if w >= 92 {
-		w -= 23
+	if w >= 92 {
+		w -= a.sidebarWidthFor(w) + 1
 	}
 	return maxInt(20, w)
 }
@@ -1635,14 +1708,12 @@ func (a *App) commitPrompt(action, value string) tea.Cmd {
 		if reservedBinding(k) {
 			return a.setToast("Key \"" + config.KeyLabel(k) + "\" is reserved — Ctrl+C always quits")
 		}
-		for other, bound := range a.cfg.Keymap {
-			if other != id && config.NormalizeKey(bound) == k {
-				label := other
-				if oka, ok := config.KeyActionByID(other); ok {
-					label = oka.Label
-				}
-				return a.setToast("Key \"" + config.KeyLabel(k) + "\" is already bound to " + label)
+		if other, conflict := config.KeyBindingConflict(id, k, a.cfg.Keymap); conflict {
+			label := other
+			if oka, ok := config.KeyActionByID(other); ok {
+				label = oka.Label
 			}
+			return a.setToast("Key \"" + config.KeyLabel(k) + "\" is already bound to " + label)
 		}
 		if a.cfg.Keymap == nil {
 			a.cfg.Keymap = config.DefaultKeymap()
@@ -2043,9 +2114,66 @@ func (a *App) headerHost() string {
 	return platform.Hostname()
 }
 
+// uiScale returns the configured resolution scale as a percentage, clamped
+// to the supported range.
+func (a *App) uiScale() int {
+	s := a.cfg.UIScale
+	if s <= 0 {
+		s = config.DefaultUIScale
+	}
+	if s < config.MinUIScale {
+		s = config.MinUIScale
+	}
+	if s > config.MaxUIScale {
+		s = config.MaxUIScale
+	}
+	return s
+}
+
+// scaleMetric scales a layout measurement by the UI resolution scale.
+func (a *App) scaleMetric(v int) int {
+	if v <= 0 {
+		return v
+	}
+	return maxInt(1, (v*a.uiScale()+50)/100)
+}
+
+// sidebarWidthFor returns the scaled navigation sidebar width, clamped so the
+// main content area stays usable on narrow terminals.
+func (a *App) sidebarWidthFor(total int) int {
+	base := a.scaleMetric(sidebarWidth)
+	if base < 12 {
+		base = 12
+	}
+	if total > 0 {
+		maxSide := maxInt(14, total/3)
+		if base > maxSide {
+			base = maxSide
+		}
+	}
+	return base
+}
+
+// boxPad returns the horizontal text padding inside bordered panels for the
+// current resolution scale.
+func (a *App) boxPad() int {
+	if !a.cfg.ShowBorders || a.cfg.Compact {
+		return 0
+	}
+	s := a.uiScale()
+	switch {
+	case s < 100:
+		return 0
+	case s >= 150:
+		return 2
+	default:
+		return 1
+	}
+}
+
 func (a *App) contentWidth() int {
 	if a.width >= 92 {
-		return maxInt(20, a.width-23)
+		return maxInt(20, a.width-a.sidebarWidthFor(a.width)-1)
 	}
 	return maxInt(20, a.width)
 }
@@ -2065,10 +2193,12 @@ func (a *App) boxInnerW(width int) int {
 	if !a.cfg.ShowBorders {
 		return width
 	}
-	if a.cfg.Compact {
-		return width - 2
+	pad := a.boxPad()
+	inner := width - 2 - 2*pad
+	if inner < 4 {
+		inner = maxInt(4, width-2)
 	}
-	return width - 4
+	return inner
 }
 
 func (a *App) boxChromeH() int {

@@ -283,16 +283,46 @@ func demoTailscale(now time.Time) tailscale.Status {
 
 func demoNetwork(now time.Time) tashnet.Status {
 	netID := "tn-7c3e9a1b4d2f"
+	perf := func(uptime uint64, cpu, memPct float64, memUsed, memTotal uint64, procs uint64, load1, load5, load15 float64, cores int, model string, rx, tx, swapUsed, swapTotal uint64) *tashnet.Performance {
+		return &tashnet.Performance{
+			Uptime: uptime, CPUPercent: cpu, CPUCores: cores, CPUModel: model, Procs: procs,
+			MemPercent: memPct, MemUsed: memUsed, MemTotal: memTotal,
+			SwapUsed: swapUsed, SwapTotal: swapTotal,
+			Load1: load1, Load5: load5, Load15: load15, LoadSupported: true,
+			NetRx: rx, NetTx: tx,
+		}
+	}
+	disks := func(mounts ...tashnet.DiskUsage) []tashnet.DiskUsage { return mounts }
+	nas := func(enabled bool, used int64, files int) *tashnet.NASInfo {
+		q := int64(10 << 30)
+		return &tashnet.NASInfo{Enabled: enabled, QuotaBytes: q, UsedBytes: used, FreeBytes: q - used, Files: files, Dirs: 3}
+	}
+	peers := []tashnet.Peer{
+		{Host: "atlas", DNS: "atlas.foxgrove.ts.net", IP: "100.88.12.4", Port: 47821, OS: "darwin", Version: version.Version, Name: "atlas", AgentID: "a1b2c3d4", NetworkID: netID, SameNetwork: true, LatencyMS: 142, Location: loc(51.51, -0.13, "London", "United Kingdom"),
+			Performance: perf(4*86400+7200, 18.4, 61.2, 10_050_000_000, 16_000_000_000, 312, 1.82, 1.55, 1.40, 8, "Apple M3 Pro", 4_120_000_000, 1_840_000_000, 512_000_000, 2_000_000_000),
+			Storage:     disks(tashnet.DiskUsage{Mount: "/", Used: 214_748_364_800, Total: 994_662_584_320, Percent: 21.6}),
+			NAS:         nas(true, 2_147_483_648, 42)},
+		{Host: "kite", DNS: "kite.foxgrove.ts.net", IP: "100.77.44.9", Port: 47821, OS: "linux", Version: version.Version, Name: "kite", AgentID: "b2c3d4e5", NetworkID: netID, SameNetwork: true, LatencyMS: 38, Location: loc(35.68, 139.69, "Tokyo", "Japan"),
+			Performance: perf(11*86400+4000, 43.7, 54.8, 6_200_000_000, 32_000_000_000, 188, 0.94, 0.88, 0.81, 16, "AMD Ryzen 9 5950X", 9_860_000_000, 3_740_000_000, 0, 0),
+			Storage:     disks(tashnet.DiskUsage{Mount: "/", Used: 412_316_860_416, Total: 2_000_398_934_016, Percent: 20.6}, tashnet.DiskUsage{Mount: "/mnt/media", Used: 5_368_709_120_000, Total: 8_001_000_000_000, Percent: 67.0}),
+			NAS:         nas(true, 5_368_709_120, 118)},
+		{Host: "dune", DNS: "dune.foxgrove.ts.net", IP: "100.120.8.2", Port: 47821, OS: "freebsd", Version: version.Version, Name: "dune", AgentID: "c3d4e5f6", NetworkID: netID, SameNetwork: true, LatencyMS: 62, Location: loc(40.71, -74.01, "New York", "United States"),
+			Performance: perf(32*86400+1800, 7.2, 38.1, 2_400_000_000, 8_000_000_000, 96, 0.22, 0.30, 0.28, 4, "Intel Xeon E-2246G", 1_200_000_000, 890_000_000, 0, 4_000_000_000),
+			Storage:     disks(tashnet.DiskUsage{Mount: "/zroot", Used: 1_288_490_188_800, Total: 3_998_007_000_000, Percent: 32.2}),
+			NAS:         nas(true, 734_003_200, 17)},
+		{Host: "ember", DNS: "ember.foxgrove.ts.net", IP: "100.64.23.51", Port: 47821, OS: "windows", Version: version.Version, Name: "ember", AgentID: "d4e5f6a7", NetworkID: netID, SameNetwork: true, LatencyMS: 151, Location: loc(52.52, 13.40, "Berlin", "Germany"),
+			Performance: perf(2*86400+900, 26.9, 68.5, 21_920_000_000, 32_000_000_000, 241, 2.10, 1.90, 1.72, 12, "Intel Core i7-12700K", 6_400_000_000, 2_900_000_000, 1_000_000_000, 8_000_000_000),
+			Storage:     disks(tashnet.DiskUsage{Mount: "C:", Used: 601_295_863_808, Total: 2_000_398_934_016, Percent: 30.1}, tashnet.DiskUsage{Mount: "D:", Used: 3_221_225_472_000, Total: 4_000_797_868_032, Percent: 80.5}),
+			NAS:         nas(false, 0, 0)},
+		{Host: "fjord", DNS: "fjord.foxgrove.ts.net", IP: "100.110.2.33", Port: 47821, OS: "linux", Version: version.Version, Name: "fjord", AgentID: "e5f6a7b8", NetworkID: netID, SameNetwork: true, LatencyMS: 168, Location: loc(59.33, 18.07, "Stockholm", "Sweden"),
+			Performance: perf(19*86400+5400, 71.3, 82.4, 13_180_000_000, 16_000_000_000, 402, 5.42, 4.80, 4.61, 8, "AMD Ryzen 7 5800X", 8_930_000_000, 4_310_000_000, 2_100_000_000, 4_000_000_000),
+			Storage:     disks(tashnet.DiskUsage{Mount: "/", Used: 3_865_470_003_200, Total: 4_000_797_868_032, Percent: 96.6}),
+			NAS:         nas(true, 9_663_676_416, 224)},
+	}
 	return tashnet.Status{
 		KeySet: true, NetworkID: netID, AgentRunning: true,
 		AgentAddr: "100.101.102.103:47821", Port: 47821,
-		Peers: []tashnet.Peer{
-			{Host: "atlas", DNS: "atlas.foxgrove.ts.net", IP: "100.88.12.4", Port: 47821, OS: "darwin", Version: version.Version, Name: "atlas", AgentID: "a1b2c3d4", NetworkID: netID, SameNetwork: true, LatencyMS: 142, Location: loc(51.51, -0.13, "London", "United Kingdom")},
-			{Host: "kite", DNS: "kite.foxgrove.ts.net", IP: "100.77.44.9", Port: 47821, OS: "linux", Version: version.Version, Name: "kite", AgentID: "b2c3d4e5", NetworkID: netID, SameNetwork: true, LatencyMS: 38, Location: loc(35.68, 139.69, "Tokyo", "Japan")},
-			{Host: "dune", DNS: "dune.foxgrove.ts.net", IP: "100.120.8.2", Port: 47821, OS: "freebsd", Version: version.Version, Name: "dune", AgentID: "c3d4e5f6", NetworkID: netID, SameNetwork: true, LatencyMS: 62, Location: loc(40.71, -74.01, "New York", "United States")},
-			{Host: "ember", DNS: "ember.foxgrove.ts.net", IP: "100.64.23.51", Port: 47821, OS: "windows", Version: version.Version, Name: "ember", AgentID: "d4e5f6a7", NetworkID: netID, SameNetwork: true, LatencyMS: 151, Location: loc(52.52, 13.40, "Berlin", "Germany")},
-			{Host: "fjord", DNS: "fjord.foxgrove.ts.net", IP: "100.110.2.33", Port: 47821, OS: "linux", Version: version.Version, Name: "fjord", AgentID: "e5f6a7b8", NetworkID: netID, SameNetwork: true, LatencyMS: 168, Location: loc(59.33, 18.07, "Stockholm", "Sweden")},
-		},
+		Peers: peers,
 		Messages: []tashnet.Message{
 			{ID: "m1", From: "atlas", FromID: "a1b2c3d4", Text: "Deploy finished on atlas — Jellyfin is updated.", At: now.Add(-8 * time.Minute)},
 			{ID: "m2", From: "kite", FromID: "b2c3d4e5", Text: "Backup of ~/photos is in your Tashnet inbox.", At: now.Add(-21 * time.Minute)},

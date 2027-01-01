@@ -39,6 +39,19 @@ var DiskModes = []string{"c", "d", "combined", "separate"}
 // DefaultDiskMode preserves the original single-disk display.
 const DefaultDiskMode = "c"
 
+// UIScale controls how large Tash draws its interface metrics (sidebar width,
+// panel padding and spacing) as a percentage. Terminal glyphs cannot be
+// resized, but scaling the layout gives the same effect as display scaling on
+// small or large monitors.
+const (
+	DefaultUIScale = 100
+	MinUIScale     = 75
+	MaxUIScale     = 200
+)
+
+// UIScalePresets are the selectable resolution scale steps.
+var UIScalePresets = []int{75, 80, 90, 100, 110, 120, 125, 150, 175, 200}
+
 // DiskModeLabel returns the human-readable name of a disk display mode.
 func DiskModeLabel(mode string) string {
 	switch mode {
@@ -143,35 +156,153 @@ var KeyActions = []KeyAction{
 	{"pihole_refresh", "Pi-hole refresh", "On the Pi-hole page: query Pi-hole immediately."},
 	{"pihole_toggle", "Pi-hole blocking", "On the Pi-hole page: enable or disable DNS blocking."},
 	{"pihole_open", "Pi-hole admin", "On the Pi-hole page: open the Pi-hole web interface."},
+	{"deck_catalog", "Deck: Catalog", "On the Deck: jump to the App Catalog."},
+	{"deck_docker", "Deck: Docker", "On the Deck: jump to Docker."},
+	{"deck_network", "Deck: Network", "On the Deck: jump to Network."},
+	{"deck_map", "Deck: Map", "On the Deck: jump to the Device Map."},
+	{"deck_settings", "Deck: Settings", "On the Deck: jump to Settings."},
+	{"deck_plugins", "Deck: Plugins", "On the Deck: jump to Plugins."},
+	{"network_ping", "Network ping", "On the Network page: ping the selected device with tailscale ping."},
+	{"network_message", "Network message", "On the Network page: send a message to the selected Tashnet peer."},
+	{"network_file", "Network send file", "On the Network page: send a file to the selected peer's inbox."},
+	{"network_agent", "Network agent", "On the Network page: start or stop the local Tashnet agent."},
+	{"network_newkey", "Network new key", "On the Network page: generate a new Tashnet network key."},
+	{"network_key", "Network view key", "On the Network page: show the network key and joining steps."},
+	{"network_catalog", "Network catalog", "On the Network page: open the App Catalog."},
+	{"network_tashnet_ping", "Network Tashnet ping", "On the Network page: ping the selected peer through Tashnet."},
+	{"network_ssh", "Network SSH", "On the Network page: run a command on the selected peer that allows SSH."},
+	{"network_details", "Network details", "On the Network page: show details for the selected device."},
+	{"docker_prev_tab", "Docker previous tab", "On the Docker page: switch to the previous tab (Containers, Stacks, Images)."},
+	{"docker_next_tab", "Docker next tab", "On the Docker page: switch to the next tab (Containers, Stacks, Images)."},
+	{"docker_details", "Docker details", "On the Docker page: show details for the selected container, stack or image."},
+	{"docker_toggle", "Docker start/stop", "On the Docker page: start or stop the selected container."},
+	{"docker_restart", "Docker restart", "On the Docker page: restart the selected container."},
+	{"docker_logs", "Docker logs", "On the Docker page: show logs for the selected container."},
+	{"docker_remove", "Docker remove", "On the Docker page: remove the selected container, image or stack (asks first)."},
+	{"docker_catalog", "Docker catalog", "On the Docker page: open the Catalog."},
+	{"catalog_prev_category", "Catalog previous category", "On the Catalog page: switch to the previous category."},
+	{"catalog_next_category", "Catalog next category", "On the Catalog page: switch to the next category."},
+	{"catalog_details", "Catalog details", "On the Catalog page: show full details for the selected app."},
+	{"catalog_install", "Catalog install", "On the Catalog page: install the selected app."},
+	{"catalog_uninstall", "Catalog uninstall", "On the Catalog page: uninstall the selected app (keeps app data)."},
+	{"catalog_open", "Catalog open", "On the Catalog page: open the selected app's web UI or homepage."},
+	{"map_fit", "Map auto-fit", "On the Map page: fit the map around all devices."},
+	{"map_relays", "Map relays", "On the Map page: toggle DERP relays."},
+	{"map_labels", "Map labels", "On the Map page: toggle device and relay labels."},
+	{"map_zoom_in", "Map zoom in", "On the Map page: zoom in."},
+	{"map_zoom_out", "Map zoom out", "On the Map page: zoom out."},
+	{"map_next", "Map next point", "On the Map page: select the next point."},
+	{"map_prev", "Map previous point", "On the Map page: select the previous point."},
+	{"map_details", "Map details", "On the Map page: show details for the selected point."},
+	{"settings_card_up", "Settings: card up", "On the Settings page: move the selected Deck card earlier in the Deck order."},
+	{"settings_card_down", "Settings: card down", "On the Settings page: move the selected Deck card later in the Deck order."},
+	{"plugins_toggle", "Plugins enable/disable", "On the Plugins page: enable or disable the selected plugin."},
+	{"plugins_run", "Plugins run", "On the Plugins page: run the selected plugin now."},
+	{"plugins_sample", "Plugins sample", "On the Plugins page: create the sample plugin."},
+	{"plugins_reload", "Plugins reload", "On the Plugins page: rescan local plugins or refresh the plugin catalog."},
+	{"plugins_remove", "Plugins remove", "On the Plugins page: remove the selected local plugin."},
+	{"plugins_catalog", "Plugins catalog", "On the Plugins page: open the plugin catalog."},
+	{"plugins_catalog_install", "Plugin catalog install", "On the plugin catalog: install or update the selected plugin."},
+	{"plugins_catalog_remove", "Plugin catalog remove", "On the plugin catalog: remove the selected plugin."},
+	{"plugins_details", "Plugins details", "On the Plugins page: show details and recent output for the selected plugin."},
+	{"plugin_module_run", "Plugin module run", "On a plugin module page: run the module's plugin now."},
+	{"plugin_module_tab_prev", "Plugin module previous tab", "On a plugin module page: switch to the previous tab."},
+	{"plugin_module_tab_next", "Plugin module next tab", "On a plugin module page: switch to the next tab."},
+	{"plugin_module_back", "Plugin module back", "On a plugin module page: return to the Plugins page."},
+	{"about_website", "About website", "On the About page: open the Tash website."},
+	{"about_source", "About source", "On the About page: open the website source."},
+	{"about_docs", "About docs", "On the About page: open the documentation."},
+	{"about_issues", "About issues", "On the About page: open the issue tracker."},
+	{"about_terms", "About terms", "On the About page: open the Terms & Conditions."},
+	{"about_logo", "About logo view", "On the About page: open the full-screen Logo view."},
 }
 
 // DefaultKeymap returns the default key for every rebindable action.
 func DefaultKeymap() map[string]string {
 	return map[string]string{
-		"quit":           "q",
-		"help":           "?",
-		"palette":        ":",
-		"search":         "/",
-		"alerts":         "!",
-		"catalog_search": "f",
-		"refresh":        "r",
-		"theme":          "t",
-		"nav_next":       "tab",
-		"nav_prev":       "shift+tab",
-		"nas_quota":      "a",
-		"nas_upload":     "u",
-		"nas_newdir":     "n",
-		"nas_delete":     "d",
-		"nas_open":       "o",
-		"nas_download":   "s",
-		"nas_device":     "p",
-		"nas_toggle":     "e",
-		"nas_backup":     "b",
-		"nas_verify":     "v",
-		"nas_website":    "w",
-		"pihole_refresh": "R",
-		"pihole_toggle":  "b",
-		"pihole_open":    "w",
+		"quit":                    "q",
+		"help":                    "?",
+		"palette":                 ":",
+		"search":                  "/",
+		"alerts":                  "!",
+		"catalog_search":          "f",
+		"refresh":                 "r",
+		"theme":                   "t",
+		"nav_next":                "tab",
+		"nav_prev":                "shift+tab",
+		"nas_quota":               "a",
+		"nas_upload":              "u",
+		"nas_newdir":              "n",
+		"nas_delete":              "d",
+		"nas_open":                "o",
+		"nas_download":            "s",
+		"nas_device":              "p",
+		"nas_toggle":              "e",
+		"nas_backup":              "b",
+		"nas_verify":              "v",
+		"nas_website":             "w",
+		"pihole_refresh":          "R",
+		"pihole_toggle":           "b",
+		"pihole_open":             "w",
+		"deck_catalog":            "c",
+		"deck_docker":             "d",
+		"deck_network":            "n",
+		"deck_map":                "m",
+		"deck_settings":           "s",
+		"deck_plugins":            "p",
+		"network_ping":            "p",
+		"network_message":         "s",
+		"network_file":            "f",
+		"network_agent":           "a",
+		"network_newkey":          "g",
+		"network_key":             "k",
+		"network_catalog":         "c",
+		"network_tashnet_ping":    "l",
+		"network_ssh":             "x",
+		"network_details":         "enter",
+		"docker_prev_tab":         "[",
+		"docker_next_tab":         "]",
+		"docker_details":          "enter",
+		"docker_toggle":           "s",
+		"docker_restart":          "R",
+		"docker_logs":             "l",
+		"docker_remove":           "d",
+		"docker_catalog":          "c",
+		"catalog_prev_category":   "[",
+		"catalog_next_category":   "]",
+		"catalog_details":         "enter",
+		"catalog_install":         "i",
+		"catalog_uninstall":       "u",
+		"catalog_open":            "o",
+		"map_fit":                 "a",
+		"map_relays":              "g",
+		"map_labels":              "L",
+		"map_zoom_in":             "+",
+		"map_zoom_out":            "-",
+		"map_next":                "n",
+		"map_prev":                "p",
+		"map_details":             "enter",
+		"settings_card_up":        "K",
+		"settings_card_down":      "J",
+		"plugins_toggle":          "e",
+		"plugins_run":             "o",
+		"plugins_sample":          "n",
+		"plugins_reload":          "R",
+		"plugins_remove":          "x",
+		"plugins_catalog":         "c",
+		"plugins_catalog_install": "i",
+		"plugins_catalog_remove":  "d",
+		"plugins_details":         "enter",
+		"plugin_module_run":       "o",
+		"plugin_module_tab_prev":  "left",
+		"plugin_module_tab_next":  "right",
+		"plugin_module_back":      "esc",
+		"about_website":           "o",
+		"about_source":            "s",
+		"about_docs":              "d",
+		"about_issues":            "i",
+		"about_terms":             "l",
+		"about_logo":              "`",
 	}
 }
 
@@ -185,11 +316,96 @@ func KeyActionByID(id string) (KeyAction, bool) {
 	return KeyAction{}, false
 }
 
+// KeyActionScope groups actions by where they apply. Global actions are
+// intercepted everywhere; page actions only run on their own page, so two
+// pages may share a default key without interfering with each other.
+func KeyActionScope(id string) string {
+	switch {
+	case strings.HasPrefix(id, "nas_"):
+		return "nas"
+	case strings.HasPrefix(id, "pihole_"):
+		return "pihole"
+	case strings.HasPrefix(id, "deck_"):
+		return "deck"
+	case strings.HasPrefix(id, "network_"):
+		return "network"
+	case strings.HasPrefix(id, "docker_"):
+		return "docker"
+	case strings.HasPrefix(id, "catalog_"):
+		return "catalog"
+	case strings.HasPrefix(id, "map_"):
+		return "map"
+	case strings.HasPrefix(id, "plugins_"):
+		return "plugins"
+	case strings.HasPrefix(id, "plugin_module_"):
+		return "plugin_module"
+	case strings.HasPrefix(id, "settings_"):
+		return "settings"
+	case strings.HasPrefix(id, "about_"):
+		return "about"
+	}
+	return "global"
+}
+
+func keyActionOrder(id string) int {
+	for i, ka := range KeyActions {
+		if ka.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// keyScopesConflict reports whether binding the two action IDs to the same key
+// is a real conflict. Page actions on different pages may share a key. A
+// global action may take a key from a page action declared later (the global
+// binding then shadows it); earlier page defaults still have to move first,
+// and page actions may never take a key from a global action.
+func keyScopesConflict(curID, otherID string) bool {
+	if curID == otherID {
+		return false
+	}
+	cs, os := KeyActionScope(curID), KeyActionScope(otherID)
+	if cs != "global" {
+		if os == "global" {
+			return true
+		}
+		return cs == os
+	}
+	if os == "global" {
+		return true
+	}
+	return keyActionOrder(otherID) < keyActionOrder(curID)
+}
+
+// KeyBindingConflict reports whether key is already used by another action
+// that conflicts with actionID, returning the conflicting action ID.
+func KeyBindingConflict(actionID, key string, keymap map[string]string) (string, bool) {
+	key = NormalizeKey(key)
+	if key == "" {
+		return "", false
+	}
+	for _, ka := range KeyActions {
+		if ka.ID == actionID {
+			continue
+		}
+		bound, ok := keymap[ka.ID]
+		if !ok || NormalizeKey(bound) != key {
+			continue
+		}
+		if keyScopesConflict(actionID, ka.ID) {
+			return ka.ID, true
+		}
+	}
+	return "", false
+}
+
 type Config struct {
 	Version         int                       `json:"version"`
 	TermsAccepted   bool                      `json:"terms_accepted"`
 	TermsVersion    string                    `json:"terms_version,omitempty"`
 	Theme           string                    `json:"theme"`
+	UIScale         int                       `json:"ui_scale"`
 	Compact         bool                      `json:"compact"`
 	Animations      bool                      `json:"animations"`
 	UseUnicode      bool                      `json:"use_unicode"`
@@ -341,6 +557,7 @@ func Default() Config {
 	return Config{
 		Version:         SchemaVersion,
 		Theme:           "aurora",
+		UIScale:         DefaultUIScale,
 		Animations:      true,
 		UseUnicode:      true,
 		ShowBorders:     true,
@@ -489,6 +706,10 @@ func (c *Config) Validate() {
 	if !IsValidTheme(c.Theme) {
 		c.Theme = "aurora"
 	}
+	if c.UIScale == 0 {
+		c.UIScale = DefaultUIScale
+	}
+	c.UIScale = clamp(c.UIScale, MinUIScale, MaxUIScale)
 	// Custom gradient endpoints are optional; empty means the active theme's
 	// Primary -> Secondary colors. Invalid values fall back to the theme.
 	c.GradientFrom = strings.ToUpper(strings.TrimSpace(c.GradientFrom))
@@ -541,14 +762,11 @@ func (c *Config) Validate() {
 		c.Nav.Position = "left"
 	}
 	keys := DefaultKeymap()
-	owner := make(map[string]string, len(keys))
-	for _, ka := range KeyActions {
-		owner[keys[ka.ID]] = ka.ID
-	}
 	// Apply valid hand-edited overrides in action order. A binding is only
-	// taken when its key is free; anything invalid or conflicting is dropped
-	// and the action keeps its default. Rebinding an action also frees its
-	// previous key so later actions in the same edit can claim it.
+	// taken when it does not conflict with another action in the same scope;
+	// anything invalid or conflicting is dropped and the action keeps its
+	// default. Rebinding an action frees its previous key for later actions
+	// in the same edit.
 	for _, ka := range KeyActions {
 		raw, ok := c.Keymap[ka.ID]
 		if !ok {
@@ -562,12 +780,10 @@ func (c *Config) Validate() {
 		if nv == cur {
 			continue
 		}
-		if other, taken := owner[nv]; taken && other != ka.ID {
+		if _, conflict := KeyBindingConflict(ka.ID, nv, keys); conflict {
 			continue
 		}
-		delete(owner, cur)
 		keys[ka.ID] = nv
-		owner[nv] = ka.ID
 	}
 	c.Keymap = keys
 	c.Tashnet.Port = clamp(c.Tashnet.Port, 1024, 65535)

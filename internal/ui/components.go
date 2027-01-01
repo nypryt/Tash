@@ -387,13 +387,9 @@ func (a *App) box(title, meta string, width int, focused bool, body []string, he
 		titleCol = p.Primary
 	}
 	bStyle := fg(border)
-	pad := 1
-	inner := width - 4
+	pad := a.boxPad()
+	inner := width - 2 - 2*pad
 	tl, tr, bl, br, hz, vt := "╭", "╮", "╰", "╯", "─", "│"
-	if a.cfg.Compact {
-		pad = 0
-		inner = width - 2
-	}
 	if !a.cfg.UseUnicode {
 		tl, tr, bl, br, hz, vt = "+", "+", "+", "+", "-", "|"
 	}

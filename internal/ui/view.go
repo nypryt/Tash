@@ -101,8 +101,9 @@ func (a *App) view() string {
 			body = append(body, mainLines...)
 		}
 	} else {
-		mainW := w - sidebarWidth - 1
-		side := a.renderSidebar(sidebarWidth, contentH)
+		sideW := a.sidebarWidthFor(w)
+		mainW := w - sideW - 1
+		side := a.renderSidebar(sideW, contentH)
 		main := a.renderMain(mainW, contentH)
 		var joined []string
 		if pos == "right" {
@@ -358,9 +359,10 @@ func (a *App) footerHintPairs() []string {
 	case overlayDetail:
 		return []string{"↑↓ j/k", "scroll", "pgup/pgdn", "page", "g/G", "start/end", "esc", "close"}
 	case overlayThemeEditor:
-		return []string{"arrows/hjkl", "hue / saturation", "+/-", "brightness", "s / 1-6", "slot", "tab", "RGB", "enter", "save", "esc", "cancel"}
+		// One concise footer row; the full key reference lives inside the box.
+		return []string{"↑↓←→", "color", "tab", "RGB", "s", "slot", "enter", "save", "esc", "cancel"}
 	case overlayGradientEditor:
-		return []string{"arrows/hjkl", "hue / saturation", "+/-", "brightness", "s / 1-2", "stop", "tab", "RGB", "r", "reset", "enter", "apply", "esc", "cancel"}
+		return []string{"↑↓←→", "color", "tab", "RGB", "s", "stop", "r", "reset", "enter", "apply", "esc", "cancel"}
 	case overlaySearch:
 		return []string{"↑↓", "select", "enter", "open", "type", "filter", "esc", "close"}
 	}
@@ -372,40 +374,49 @@ func (a *App) pageHintPairs() []string {
 	if m, ok := a.pluginModuleAt(a.active); ok {
 		tabs := a.moduleTabsFor(m)
 		if len(tabs) > 1 {
-			return []string{"←→", "tabs", "↑↓", "scroll", "o", "run plugin", "esc", "plugins", "?", "help"}
+			return []string{
+				key("plugin_module_tab_prev") + "/" + key("plugin_module_tab_next"), "tabs", "↑↓", "scroll",
+				key("plugin_module_run"), "run plugin", key("plugin_module_back"), "plugins", key("help"), "help",
+			}
 		}
-		return []string{"↑↓", "scroll", "o", "run plugin", "esc", "plugins", "?", "help"}
+		return []string{
+			"↑↓", "scroll", key("plugin_module_run"), "run plugin",
+			key("plugin_module_back"), "plugins", key("help"), "help",
+		}
 	}
 	switch a.active {
 	case PageDeck:
 		return []string{
-			"c", "catalog", "d", "docker", "n", "network", "m", "map",
-			"s", "settings", "p", "plugins", "!", "alerts", ":", "commands", "?", "help",
+			key("deck_catalog"), "catalog", key("deck_docker"), "docker", key("deck_network"), "network", key("deck_map"), "map",
+			key("deck_settings"), "settings", key("deck_plugins"), "plugins", key("alerts"), "alerts / status", key("palette"), "commands", key("help"), "help",
 		}
 	case PageNetwork:
 		return []string{
-			"↑↓", "select", "enter", "details", "p", "ping", "s", "message",
-			"f", "send file", "a", "agent", "g", "new key", "k", "key",
+			"↑↓", "select", key("network_details"), "details", key("network_ping"), "ping", key("network_message"), "message",
+			key("network_file"), "send file", key("network_agent"), "agent", key("network_newkey"), "new key", key("network_key"), "key",
+			key("network_catalog"), "catalog",
 		}
 	case PageDocker:
 		return []string{
-			"↑↓", "select", "[ ]", "tabs", "s", "start/stop", "R", "restart",
-			"l", "logs", "d", "remove", "c", "catalog",
+			"↑↓", "select", key("docker_prev_tab") + "/" + key("docker_next_tab"), "tabs", key("docker_details"), "details",
+			key("docker_toggle"), "start/stop", key("docker_restart"), "restart",
+			key("docker_logs"), "logs", key("docker_remove"), "remove", key("docker_catalog"), "catalog",
 		}
 	case PagePiHole:
 		return []string{
 			key("pihole_refresh"), "refresh", key("pihole_toggle"), "blocking",
-			key("pihole_open"), "admin", "/", "search", "?", "help",
+			key("pihole_open"), "admin", key("search"), "search", key("help"), "help",
 		}
 	case PageCatalog:
 		return []string{
-			"↑↓", "select", "←→", "category", "/", "search", "enter", "details",
-			"i", "install", "u", "uninstall", "o", "open", "esc", "clear search",
+			"↑↓", "select", key("catalog_prev_category") + "/" + key("catalog_next_category"), "category",
+			key("catalog_search"), "search", key("catalog_details"), "details",
+			key("catalog_install"), "install", key("catalog_uninstall"), "uninstall", key("catalog_open"), "open", "esc", "clear search",
 		}
 	case PageMap:
 		return []string{
-			"←↑↓→", "pan", "+/-", "zoom", "a", "fit", "n/p", "point",
-			"g", "relays", "L", "labels", "enter", "details",
+			"←↑↓→", "pan", key("map_zoom_in") + "/" + key("map_zoom_out"), "zoom", key("map_fit"), "fit", key("map_next") + "/" + key("map_prev"), "point",
+			key("map_relays"), "relays", key("map_labels"), "labels", key("map_details"), "details",
 		}
 	case PageNAS:
 		return []string{
@@ -419,22 +430,23 @@ func (a *App) pageHintPairs() []string {
 	case PagePlugins:
 		if a.pluginCatalogMode {
 			return []string{
-				"↑↓", "select", "c / esc", "local plugins", "i", "install / update",
-				"x", "remove", "R", "refresh catalog", "enter", "install", "n", "sample",
+				"↑↓", "select", key("plugins_catalog") + " / esc", "local plugins", key("plugins_catalog_install"), "install / update",
+				key("plugins_catalog_remove"), "remove", key("plugins_reload"), "refresh catalog", key("plugins_sample"), "sample",
 			}
 		}
 		return []string{
-			"↑↓", "select", "space", "enable", "o", "run now",
-			"c", "plugin catalog", "x", "remove", "n", "sample", "R", "reload", "enter", "details",
+			"↑↓", "select", "space / " + key("plugins_toggle"), "enable", key("plugins_run"), "run now",
+			key("plugins_catalog"), "plugin catalog", key("plugins_remove"), "remove", key("plugins_sample"), "sample", key("plugins_reload"), "reload", key("plugins_details"), "details",
 		}
 	case PageSettings:
 		return []string{
 			"↑↓", "move", "←→", "change", "enter", "toggle / run",
-			"K/J", "move deck card", "t", "theme", "r", "refresh",
+			key("settings_card_up") + "/" + key("settings_card_down"), "move deck card", key("theme"), "theme", key("refresh"), "refresh",
 		}
 	case PageAbout:
 		return []string{
-			"o", "website", "s", "site source", "d", "docs", "l", "terms", "`", "Logo", "?", "help",
+			key("about_website"), "website", key("about_source"), "site source", key("about_docs"), "docs",
+			key("about_issues"), "issues", key("about_terms"), "terms", key("about_logo"), "Logo", key("help"), "help",
 		}
 	}
 	return nil
@@ -469,7 +481,12 @@ func (a *App) renderFooterLines(width int) []string {
 		segs = append(segs, k+" "+l)
 	}
 
-	const maxLines = 3
+	maxLines := 3
+	if a.overlay == overlayThemeEditor || a.overlay == overlayGradientEditor {
+		// The theme and gradient pickers intentionally show a single footer
+		// row; detailed help is rendered inside the editor box.
+		maxLines = 1
+	}
 	var lines []string
 	cur := ""
 	curW := 0

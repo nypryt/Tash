@@ -71,17 +71,25 @@ var (
 // Collect returns a best-effort snapshot. Individual failures are recorded in
 // Warnings and do not abort the rest of the collection.
 func Collect(ctx context.Context) Info {
-	return collect(ctx, true)
+	return collect(ctx, true, true)
 }
 
-// CollectQuick returns the lightweight subset used by Tashnet peer stats
+// CollectQuick returns the lightweight subset used by Tashnet hello probes
 // (uptime, CPU, memory). It skips disks, GPU and network probes so remote
 // stats requests stay fast and responsive even on slow systems.
 func CollectQuick(ctx context.Context) Info {
-	return collect(ctx, false)
+	return collect(ctx, false, false)
 }
 
-func collect(ctx context.Context, full bool) Info {
+// CollectPeer returns the metrics shared with same-network Tashnet peers:
+// uptime, CPU, memory, swap, load, process count, network totals and disks.
+// GPU and listening-socket probes are skipped because they are slow and not
+// needed for remote monitoring.
+func CollectPeer(ctx context.Context) Info {
+	return collect(ctx, true, false)
+}
+
+func collect(ctx context.Context, full, extras bool) Info {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -157,8 +165,10 @@ func collect(ctx context.Context, full bool) Info {
 	}
 
 	info.Disks = collectDisks(ctx)
-	info.GPU = collectGPU(ctx)
-	info.LocalIPs, info.Listening = collectNetworkInfo(ctx)
+	if extras {
+		info.GPU = collectGPU(ctx)
+		info.LocalIPs, info.Listening = collectNetworkInfo(ctx)
+	}
 	return info
 }
 

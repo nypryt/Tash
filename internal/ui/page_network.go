@@ -8,6 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
+	"tash.dev/tash/internal/config"
 	"tash.dev/tash/internal/geo"
 	"tash.dev/tash/internal/tailscale"
 	"tash.dev/tash/internal/tashnet"
@@ -335,6 +336,61 @@ func (a *App) openNetworkDetail(e netEntry) {
 			addKV("SSH", "allowed from same-network peers")
 		} else {
 			addKV("SSH", "disabled (opt-in on that device)")
+		}
+		if pr.SameNetwork {
+			if pf := pr.Performance; pf != nil {
+				lines = append(lines, "")
+				lines = append(lines, boldFG(p.Primary).Render("PEER PERFORMANCE"))
+				cpu := fmt.Sprintf("%.1f%%", pf.CPUPercent)
+				if pf.CPUCores > 0 {
+					cpu += fmt.Sprintf(" · %d cores", pf.CPUCores)
+				}
+				addKV("CPU", cpu)
+				if pf.CPUModel != "" {
+					addKV("CPU model", pf.CPUModel)
+				}
+				mem := fmt.Sprintf("%.1f%% · %s / %s", pf.MemPercent, humanBytes(pf.MemUsed), humanBytes(pf.MemTotal))
+				addKV("Memory", mem)
+				if pf.SwapTotal > 0 {
+					addKV("Swap", fmt.Sprintf("%s / %s", humanBytes(pf.SwapUsed), humanBytes(pf.SwapTotal)))
+				}
+				if pf.LoadSupported {
+					addKV("Load avg", fmt.Sprintf("%.2f %.2f %.2f", pf.Load1, pf.Load5, pf.Load15))
+				}
+				if pf.Procs > 0 {
+					addKV("Processes", fmt.Sprintf("%d", pf.Procs))
+				}
+				addKV("Uptime", humanUptime(pf.Uptime))
+				if pf.NetRx > 0 || pf.NetTx > 0 {
+					addKV("Net total", fmt.Sprintf("%s in · %s out", humanBytes(pf.NetRx), humanBytes(pf.NetTx)))
+				}
+			}
+			if len(pr.Storage) > 0 {
+				lines = append(lines, "")
+				lines = append(lines, boldFG(p.Primary).Render("PEER STORAGE"))
+				for _, d := range pr.Storage {
+					mount := d.Mount
+					if mount == "" {
+						mount = "disk"
+					}
+					val := fmt.Sprintf("%s / %s (%.0f%%)", humanBytes(d.Used), humanBytes(d.Total), d.Percent)
+					addKV(mount, val)
+				}
+			}
+			if pr.NAS != nil {
+				lines = append(lines, "")
+				lines = append(lines, boldFG(p.Primary).Render("TASHNET NAS"))
+				if !pr.NAS.Enabled {
+					addKV("NAS", "disabled on that device")
+				} else {
+					addKV("NAS usage", fmt.Sprintf("%s / %s", humanBytes(uint64(maxInt64(pr.NAS.UsedBytes, 0))), humanBytes(uint64(maxInt64(pr.NAS.QuotaBytes, 0)))))
+					addKV("NAS files", fmt.Sprintf("%d files · %d folders", pr.NAS.Files, pr.NAS.Dirs))
+					lines = append(lines, fg(p.Muted).Render("Browse or transfer files: open the NAS page and press "+config.KeyLabel(a.cfg.Key("nas_device"))+" to select "+pr.Name+"."))
+				}
+			} else if pr.Performance == nil {
+				lines = append(lines, fg(p.Muted).Render("Remote stats are not available yet — update Tash on that device."))
+			}
+			lines = append(lines, fg(p.Muted).Render("Remote NAS access: open the NAS page and press "+config.KeyLabel(a.cfg.Key("nas_device"))+" to browse "+pr.Name+"'s shared files."))
 		}
 	}
 	if e.dev.Online && !e.self {

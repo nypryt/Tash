@@ -25,14 +25,56 @@ type Hello struct {
 	Time time.Time `json:"time"`
 }
 
+// DiskUsage describes one mounted filesystem reported to Tashnet peers.
+type DiskUsage struct {
+	Mount   string  `json:"mount"`
+	Used    uint64  `json:"used"`
+	Total   uint64  `json:"total"`
+	Percent float64 `json:"percent"`
+}
+
+// Performance is the compact performance summary attached to a discovered
+// same-network peer.
+type Performance struct {
+	Uptime        uint64  `json:"uptime"`
+	CPUPercent    float64 `json:"cpu_percent"`
+	CPUCores      int     `json:"cpu_cores,omitempty"`
+	CPUModel      string  `json:"cpu_model,omitempty"`
+	Procs         uint64  `json:"procs,omitempty"`
+	MemPercent    float64 `json:"mem_percent"`
+	MemUsed       uint64  `json:"mem_used"`
+	MemTotal      uint64  `json:"mem_total"`
+	SwapUsed      uint64  `json:"swap_used,omitempty"`
+	SwapTotal     uint64  `json:"swap_total,omitempty"`
+	Load1         float64 `json:"load1,omitempty"`
+	Load5         float64 `json:"load5,omitempty"`
+	Load15        float64 `json:"load15,omitempty"`
+	LoadSupported bool    `json:"load_supported,omitempty"`
+	NetRx         uint64  `json:"net_rx,omitempty"`
+	NetTx         uint64  `json:"net_tx,omitempty"`
+}
+
 // Stats is the authenticated response from /v1/stats.
 type Stats struct {
 	Hello
-	Uptime     uint64  `json:"uptime"`
-	CPUPercent float64 `json:"cpu_percent"`
-	MemPercent float64 `json:"mem_percent"`
-	MemUsed    uint64  `json:"mem_used"`
-	MemTotal   uint64  `json:"mem_total"`
+	Uptime        uint64      `json:"uptime"`
+	CPUPercent    float64     `json:"cpu_percent"`
+	CPUCores      int         `json:"cpu_cores,omitempty"`
+	CPUModel      string      `json:"cpu_model,omitempty"`
+	Procs         uint64      `json:"procs,omitempty"`
+	MemPercent    float64     `json:"mem_percent"`
+	MemUsed       uint64      `json:"mem_used"`
+	MemTotal      uint64      `json:"mem_total"`
+	SwapUsed      uint64      `json:"swap_used,omitempty"`
+	SwapTotal     uint64      `json:"swap_total,omitempty"`
+	Load1         float64     `json:"load1,omitempty"`
+	Load5         float64     `json:"load5,omitempty"`
+	Load15        float64     `json:"load15,omitempty"`
+	LoadSupported bool        `json:"load_supported,omitempty"`
+	NetRx         uint64      `json:"net_rx,omitempty"`
+	NetTx         uint64      `json:"net_tx,omitempty"`
+	Disks         []DiskUsage `json:"disks,omitempty"`
+	NAS           *NASInfo    `json:"nas,omitempty"`
 }
 
 // Message is a short note delivered to a peer's inbox feed.
@@ -81,6 +123,9 @@ type Peer struct {
 	LatencyMS   int64         `json:"latency_ms"`
 	Location    *geo.Location `json:"location,omitempty"`
 	SSH         bool          `json:"ssh,omitempty"`
+	Performance *Performance  `json:"performance,omitempty"`
+	Storage     []DiskUsage   `json:"storage,omitempty"`
+	NAS         *NASInfo      `json:"nas,omitempty"`
 }
 
 // SSHRequest is the body of POST /v1/ssh. Command is run through the host
