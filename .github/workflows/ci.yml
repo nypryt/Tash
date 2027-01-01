@@ -1,3 +1,4 @@
+```yaml
 name: CI
 
 on:
@@ -76,3 +77,49 @@ jobs:
         run: bash scripts/build.sh all
       - name: Validate release artifacts
         run: go run ./scripts/validate-release -dist dist
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tash-release
+          path: dist/
+          if-no-files-found: error
+
+  validate-platforms:
+    name: Validate packages (${{ matrix.os }})
+    needs: release
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: tash-release
+          path: dist
+
+      - name: List artifacts
+        run: |
+          ls -lah dist
+
+      - name: Verify macOS DMG
+        if: runner.os == 'macOS'
+        run: |
+          find dist -name "*.dmg" -exec hdiutil verify {} \;
+      
+      - name: Verify Windows ZIP archives
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-ChildItem dist -Filter *.zip -Recurse | ForEach-Object {
+            Write-Host "Testing $($_.FullName)"
+            Expand-Archive -Path $_.FullName -DestinationPath "$env:RUNNER_TEMP\zip-test" -Force
+            Remove-Item "$env:RUNNER_TEMP\zip-test" -Recurse -Force
+          }
+
+      - name: Verify Linux archives
+        if: runner.os == 'Linux'
+        run: |
+          find dist -name "*.tar.gz" -exec tar -tzf {} \;
+```
