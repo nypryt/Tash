@@ -50,19 +50,21 @@ func xmlEscape(s string) string {
 	return b.String()
 }
 
-// resourcePlist renders the UDIF resource-fork XML plist containing the blkx
-// table and ZAAP metadata.
-func resourcePlist(meta Metadata, blkx []byte) []byte {
-	var b bytes.Buffer
-	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-	b.WriteString("<!DOCTYPE plist PUBLIC \"-//Apple Computer//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n")
-	b.WriteString("<plist version=\"1.0\">\n<dict>\n")
-	b.WriteString("\t<key>resource-fork</key>\n\t<dict>\n")
-	b.WriteString("\t\t<key>blkx</key>\n\t\t<array>\n")
+// plistBlock is one UDIF resource-fork block table entry.
+type plistBlock struct {
+	Attributes string
+	CFName     string
+	Data       []byte
+	ID         string
+	Name       string
+}
+
+func writePlistBlock(b *bytes.Buffer, e plistBlock) {
 	b.WriteString("\t\t\t<dict>\n")
-	b.WriteString("\t\t\t\t<key>Attributes</key>\n\t\t\t\t<string>0x0050</string>\n")
+	fmt.Fprintf(b, "\t\t\t\t<key>Attributes</key>\n\t\t\t\t<string>%s</string>\n", xmlEscape(e.Attributes))
+	fmt.Fprintf(b, "\t\t\t\t<key>CFName</key>\n\t\t\t\t<string>%s</string>\n", xmlEscape(e.CFName))
 	b.WriteString("\t\t\t\t<key>Data</key>\n\t\t\t\t<data>\n")
-	encoded := base64.StdEncoding.EncodeToString(blkx)
+	encoded := base64.StdEncoding.EncodeToString(e.Data)
 	for len(encoded) > 0 {
 		n := 68
 		if len(encoded) < n {
@@ -74,9 +76,26 @@ func resourcePlist(meta Metadata, blkx []byte) []byte {
 		encoded = encoded[n:]
 	}
 	b.WriteString("\t\t\t\t</data>\n")
-	b.WriteString("\t\t\t\t<key>ID</key>\n\t\t\t\t<string>0</string>\n")
-	b.WriteString("\t\t\t\t<key>Name</key>\n\t\t\t\t<string>whole disk (Apple_ISO9660 : 0)</string>\n")
+	fmt.Fprintf(b, "\t\t\t\t<key>ID</key>\n\t\t\t\t<string>%s</string>\n", xmlEscape(e.ID))
+	fmt.Fprintf(b, "\t\t\t\t<key>Name</key>\n\t\t\t\t<string>%s</string>\n", xmlEscape(e.Name))
 	b.WriteString("\t\t\t</dict>\n")
+}
+
+// resourcePlist renders the UDIF resource-fork XML plist containing the blkx
+// tables, partition list and ZAAP metadata.
+func resourcePlist(meta Metadata, blkx []plistBlock) []byte {
+	var b bytes.Buffer
+	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+	b.WriteString("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n")
+	b.WriteString("<plist version=\"1.0\">\n<dict>\n")
+	b.WriteString("\t<key>resource-fork</key>\n\t<dict>\n")
+	b.WriteString("\t\t<key>blkx</key>\n\t\t<array>\n")
+	for _, e := range blkx {
+		writePlistBlock(&b, e)
+	}
+	b.WriteString("\t\t</array>\n")
+	b.WriteString("\t\t<key>plst</key>\n\t\t<array>\n")
+	writePlistBlock(&b, plistBlock{Attributes: "0x0000", ID: "0", Name: ""}) // plst placeholder, matching hdiutil
 	b.WriteString("\t\t</array>\n")
 	b.WriteString("\t</dict>\n")
 	b.WriteString("\t<key>tash-zaap</key>\n")

@@ -1147,7 +1147,7 @@ func (a *App) pageActionIDs() []string {
 		return []string{"nas_quota", "nas_upload", "nas_newdir", "nas_delete", "nas_open", "nas_download", "nas_device", "nas_toggle", "nas_backup", "nas_verify", "nas_website"}
 	case PagePlugins:
 		if a.pluginCatalogMode {
-			return []string{"plugins_catalog_install", "plugins_catalog_remove", "plugins_reload", "plugins_sample", "plugins_catalog"}
+			return []string{"plugins_catalog_install", "plugins_catalog_remove", "plugins_reload", "plugins_sample", "plugins_catalog", "plugins_catalog_back"}
 		}
 		return []string{"plugins_toggle", "plugins_run", "plugins_sample", "plugins_reload", "plugins_remove", "plugins_catalog", "plugins_details"}
 	case PagePiHole:

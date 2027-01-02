@@ -123,13 +123,44 @@ func TestBuildUDIFBothArches(t *testing.T) {
 				}
 			}
 
-			// ISO9660 payload sanity.
-			if len(info.RawPayload) < 17*2048 {
-				t.Fatalf("payload too small")
+			// UDIF trailer must describe a partitioned device image, not a
+			// bare single-run blkx (macOS rejects that with "no volume").
+			if v := binary.BigEndian.Uint32(koly[488:492]); v != 1 {
+				t.Fatalf("koly imageVariant = %d, want 1", v)
 			}
-			pvd := info.RawPayload[16*2048 : 17*2048]
-			if pvd[0] != 1 || string(pvd[1:6]) != "CD001" {
-				t.Fatalf("payload sector 16 is not a primary volume descriptor")
+			if info.BLKXCount != 8 {
+				t.Fatalf("blkx count = %d, want 8 GPT regions", info.BLKXCount)
+			}
+			for _, want := range []string{
+				"Protective Master Boot Record (MBR : 0)",
+				"GPT Header (Primary GPT Header : 1)",
+				"GPT Partition Data (Primary GPT Table : 2)",
+				"Tash (Apple_HFS : 4)",
+				"GPT Partition Data (Backup GPT Table : 6)",
+				"GPT Header (Backup GPT Header : 7)",
+				"<key>plst</key>",
+			} {
+				if !strings.Contains(plist, want) {
+					t.Errorf("resource plist missing %q", want)
+				}
+			}
+
+			// GPT disk payload sanity.
+			if len(info.RawPayload) < 512*80 {
+				t.Fatalf("payload too small: %d bytes", len(info.RawPayload))
+			}
+			disk := info.RawPayload
+			if disk[510] != 0x55 || disk[511] != 0xAA || disk[446+4] != 0xEE {
+				t.Fatalf("disk does not start with a protective MBR")
+			}
+			if string(disk[512:520]) != "EFI PART" {
+				t.Fatalf("sector 1 is not a primary GPT header")
+			}
+			if string(disk[40*512+1024:40*512+1026]) != "H+" {
+				t.Fatalf("Apple_HFS partition at sector 40 has no HFS+ volume header")
+			}
+			if info.VolumeID != "Tash" {
+				t.Fatalf("HFS+ volume name = %q, want Tash", info.VolumeID)
 			}
 			found := false
 			for _, f := range info.Files {
@@ -138,12 +169,16 @@ func TestBuildUDIFBothArches(t *testing.T) {
 				}
 			}
 			if !found {
-				t.Fatalf("ISO file list missing Tash.app/Contents/MacOS/tash: %v", info.Files)
+				t.Fatalf("HFS+ file list missing Tash.app/Contents/MacOS/tash: %v", info.Files)
 			}
 			for _, f := range []string{"README.md", "NOTICE", "Tash.app/Contents/Info.plist", "Tash.app/Contents/PkgInfo", "Tash.app/Contents/Resources/zaap.json"} {
 				if !strings.Contains(strings.Join(info.Files, "\n"), f) {
-					t.Errorf("ISO file list missing %s", f)
+					t.Errorf("HFS+ file list missing %s", f)
 				}
+			}
+			// Executable bit on the app binary.
+			if mode := info.Modes["Tash.app/Contents/MacOS/tash"]; mode&0o111 == 0 {
+				t.Errorf("Tash binary mode %06o is not executable", mode)
 			}
 
 			// Reproducibility: identical inputs give identical images.

@@ -2,6 +2,33 @@
 
 All notable changes to Tash are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow the release policy in `README.md` (patch `+0.0.1`, minor `+0.1`).
 
+## [1.2.4] - 2027-01-02
+
+### Added
+
+- **UI resolution scale**: Settings → Appearance → Resolution scale adjusts Tash's layout metrics from 75% to 200% in Windows-like steps (`75, 80, 90, 100, 110, 120, 125, 150, 175, 200`). Saved as `ui_scale` in `config.json` (default `100`, clamped to 75–200); it scales the navigation sidebar width and panel padding without changing terminal glyph size or the minimum terminal thresholds.
+- **Full services and ports on `!`**: pressing `!` (rebindable `alerts`) now shows active alerts plus a complete **Services & Ports** list with each service's address/port, status, detail and every listening socket with protocol, bind address, process name and PID. The Deck Status card stays compact and points to `!`.
+- **Complete keybinding coverage**: every page shortcut is now a named, rebindable action — Deck, Network (including details), Docker (including tab switching), Catalog, Map, NAS, Pi-hole, Plugins, the plugin catalog and plugin module pages, Settings card reordering, About (including the Logo view) and global actions. Page actions are scoped to their page, global actions always win, and actions on different pages may share the same key; existing custom bindings remain valid.
+- **Richer Tashnet peers**: same-network peers now share location, a performance summary (CPU cores/model/usage, memory, swap, load, process count, uptime and network totals), per-mount storage usage and NAS usage/quota. `/v1/stats` returns the full snapshot from a cached background collector; discovery attaches these details to peer entries so Network details show performance, storage and NAS information and point to remote NAS browsing.
+- **Remote NAS browsing**: select any same-network peer with `p` (`nas_device`) on the NAS page to list, upload, download, create folders, delete and preview files on that peer's NAS over Tashnet. Peers with sharing disabled report their disabled state instead of pretending to be empty; quota and enable/disable controls stay local-only.
+- **Regression tests** for resolution scaling, alert/services overlays, single-line editor footers, full keybinding coverage/scoped conflicts, Tashnet stats/discovery/cache/disabled NAS and remote NAS browsing.
+
+### Changed
+
+- Resolution scaling is configured in Settings and `config.json` (`ui_scale`), with scaled sidebar width and panel padding across every page.
+- Theme editor and gradient editor now show a single concise footer hint line instead of two.
+- Tashnet stats are collected in the background at agent start and refreshed every 10 seconds; `/v1/stats` briefly waits for the first snapshot and falls back to a quick summary instead of blocking peers. Partial discovery entries expire quickly so storage/NAS details appear as soon as the full snapshot is ready.
+- When the NAS module is enabled but sharing is disabled, `/v1/stats` reports a disabled `NASInfo` with the configured quota/free space without creating or scanning the NAS folder.
+- Network device details show a Tashnet peer's location, performance, disks and NAS summary; the NAS page labels remote targets clearly and preserves each peer's own enabled/disabled state.
+- Version stamped as `1.2.4` (`Solstice`) across `VERSION`, `internal/version`, builds, installers, portable archives, DMGs and docs.
+- ZAAP pure-Go macOS disk images now build a real HFS+ volume inside a GPT-partitioned UDIF image (protective MBR, primary/backup GPT, Apple_HFS partition, per-region compressed blkx tables, `ImageVariant: 1`) instead of the old single-run ISO9660 image that macOS rejected with “no volume”.
+
+### Fixed
+
+- macOS `.dmg` images created on non-macOS hosts failed to mount with a “no volume” error; the pure-Go packager now emits the partitioned HFS+/GPT layout macOS diskimages expects, and `scripts/validate-release` plus `zaap -verify` independently parse and verify the GPT and HFS+ structures, files, modes, symlink and payload.
+- Tashnet peer details no longer stay blank while the stats snapshot is warming up; stale partial cache entries are refreshed instead of hiding storage and NAS data for the full discovery TTL.
+- Remote NAS browsing no longer shows the local device's disabled warning or allows local quota/enable actions to affect this device while a peer is selected.
+
 ## [1.2.3] - 2026-12-31
 
 ### Added

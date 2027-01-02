@@ -430,7 +430,7 @@ func (a *App) pageHintPairs() []string {
 	case PagePlugins:
 		if a.pluginCatalogMode {
 			return []string{
-				"↑↓", "select", key("plugins_catalog") + " / esc", "local plugins", key("plugins_catalog_install"), "install / update",
+				"↑↓", "select", key("plugins_catalog") + " / " + key("plugins_catalog_back"), "local plugins", key("plugins_catalog_install"), "install / update",
 				key("plugins_catalog_remove"), "remove", key("plugins_reload"), "refresh catalog", key("plugins_sample"), "sample",
 			}
 		}

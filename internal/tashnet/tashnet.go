@@ -19,6 +19,10 @@ type probeCacheEntry struct {
 	stats   *Stats
 	errText string
 	at      time.Time
+	// partial marks an entry whose authenticated stats were unavailable or
+	// fell back to a quick summary without storage/NAS details yet. Those
+	// entries expire quickly so discovery picks up the full snapshot soon.
+	partial bool
 }
 
 var probeCache = struct {
@@ -26,7 +30,10 @@ var probeCache = struct {
 	m map[string]probeCacheEntry
 }{m: map[string]probeCacheEntry{}}
 
-const probeCacheLimit = 512
+const (
+	probeCacheLimit = 512
+	partialProbeTTL = 2 * time.Second
+)
 
 func cacheGet(key string, ttl time.Duration) (probeCacheEntry, bool) {
 	probeCache.Lock()
@@ -42,7 +49,11 @@ func cacheGet(key string, ttl time.Duration) (probeCacheEntry, bool) {
 		}
 		return probeCacheEntry{}, false
 	}
-	if age < ttl {
+	limit := ttl
+	if e.partial && partialProbeTTL < limit {
+		limit = partialProbeTTL
+	}
+	if age < limit {
 		return e, true
 	}
 	return probeCacheEntry{}, false
@@ -173,12 +184,18 @@ func Discover(ctx context.Context, cfg config.Config, ts tailscale.Status) []Pee
 			// usage through the authenticated stats endpoint. A stats failure
 			// must never hide the peer itself.
 			var stats *Stats
+			partial := false
 			if h.NetworkID == localID {
 				if st, serr := FetchStats(ctx, ip, h.Port, cfg.Tashnet.Key, statsTimeout); serr == nil && st != nil {
 					stats = st
+					if len(st.Disks) == 0 || (cfg.Modules.NAS && st.NAS == nil) {
+						partial = true
+					}
+				} else {
+					partial = true
 				}
 			}
-			cacheStore(ck, probeCacheEntry{hello: *h, latency: lat, stats: stats, at: time.Now()})
+			cacheStore(ck, probeCacheEntry{hello: *h, latency: lat, stats: stats, at: time.Now(), partial: partial})
 			outcomes[i] = outcome{hello: h, latency: lat, stats: stats}
 		}(i, t.ip, t.ck)
 	}

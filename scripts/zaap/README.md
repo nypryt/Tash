@@ -52,8 +52,8 @@ Build a DMG:
 go run ./scripts/zaap \
   -binary dist/tash_darwin_arm64 \
   -arch arm64 \
-  -out dist/Tash-1.2.3-darwin-arm64.dmg \
-  -version 1.2.3 \
+  -out dist/Tash-1.2.4-darwin-arm64.dmg \
+  -version 1.2.4 \
   -docs .
 ```
 
@@ -61,8 +61,8 @@ Verify an existing DMG (optionally checking that a specific built binary is the
 one embedded in the image):
 
 ```sh
-go run ./scripts/zaap -verify dist/Tash-1.2.3-darwin-arm64.dmg
-go run ./scripts/zaap -verify -out dist/Tash-1.2.3-darwin-arm64.dmg \
+go run ./scripts/zaap -verify dist/Tash-1.2.4-darwin-arm64.dmg
+go run ./scripts/zaap -verify -out dist/Tash-1.2.4-darwin-arm64.dmg \
   -binary dist/tash_darwin_arm64
 ```
 
@@ -80,7 +80,7 @@ Flags:
 - `-docs DIR` — directory to read `README.md`, `LICENSE.md`, `NOTICE` and
   `TERMS.md` from; missing files are skipped (default `.`).
 - `-force-pure` — never call `hdiutil`, even on macOS.
-- `-timestamp RFC3339` — metadata timestamp for the pure ISO9660 payload
+- `-timestamp RFC3339` — timestamp stored in the HFS+ catalog and metadata
   (default `2026-01-01T00:00:00Z`).
 - `-verify` — parse and validate a DMG instead of creating one.
 
@@ -106,16 +106,23 @@ mode so a build still produces a valid DMG.
 On every non-macOS host (including the Ubuntu and Windows CI/build hosts) and
 with `-force-pure`, ZAAP uses only the Go standard library:
 
-1. Builds an ISO9660 volume with Rock Ridge extensions containing the same
-   application bundle, an absolute `Applications` symlink (`SL` entry targeting
-   `/Applications`) and the root documents.
-2. Wraps that payload in an uncompressed UDIF disk image: raw `blkx` run table
-   (`mish` header), CRC32 checksums in the resource plist and a 512-byte `koly`
-   trailer at the end of the file.
-3. Uses a fixed timestamp and deterministic segment id so identical inputs
-   produce byte-for-byte identical DMGs.
+1. Builds an HFS+ volume (`H+` volume header, allocation bitmap, catalog and
+   extents/attributes B-trees) containing the same application bundle, an
+   absolute `Applications` symlink and the root documents.
+2. Wraps the HFS+ volume in a GPT-partitioned disk image: protective MBR,
+   primary and backup GPT headers/tables, an `Apple_HFS` partition and the
+   surrounding free-space regions. macOS diskimages requires this partitioned
+   layout; a bare partitionless image fails to mount with “no volume”.
+3. Wraps the disk in a UDIF image with `ImageVariant: 1`, one `blkx` table per
+   GPT region (8 total), zlib-compressed 1 MiB runs, per-table CRC32 checksums
+   and the master/data-fork checksums in the resource plist and 512-byte `koly`
+   trailer.
+4. Uses a fixed timestamp and deterministic segment/disk GUIDs so identical
+   inputs produce byte-for-byte identical DMGs.
 
-No external tools and no third-party Go modules are required.
+No external tools and no third-party Go modules are required. The HFS+ writer
+and reader are adapted from the MIT-licensed `wintomac` project
+(`LICENSE-wintomac.txt`).
 
 ## Verification
 
@@ -131,9 +138,14 @@ the image. It checks:
   disk payload (so native UDZO images are verified too);
 - the `tash-zaap` metadata (version, architecture, bundle/binary names, binary
   SHA-256 and size);
-- for the pure ISO9660 payload: the `Info.plist`, `zaap.json`, the extracted
-  Mach-O executable (magic and CPU type matching the architecture, exact
-  SHA-256 and byte-for-byte content), and the `Applications` symlink;
+- for the pure-Go image: `ImageVariant: 1`, exact GPT region coverage in the
+  8 `blkx` tables with per-region CRC32s, the protective MBR, primary/backup
+  GPT headers and tables (CRCs, GUIDs, partition bounds), the `Apple_HFS`
+  partition, and an independent parse of the HFS+ volume header, catalog
+  B-tree, extents/attributes forks, file contents, modes and symlink;
+- the `Info.plist`, `zaap.json` and extracted Mach-O executable (magic and CPU
+  type matching the architecture, exact SHA-256 and byte-for-byte content);
+- the `Applications` symlink target `/Applications`;
 - with `-binary`, that the extracted binary equals the supplied file (and for
   native HFS+ images, that the metadata SHA-256 matches and the uncompressed
   payload contains the built binary).

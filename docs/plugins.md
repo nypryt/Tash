@@ -187,7 +187,7 @@ Tash writes one JSON object to stdin and closes it:
   "hostname": "atlas",
   "os": "windows",
   "arch": "amd64",
-  "tash_version": "1.2.3",
+  "tash_version": "1.2.4",
   "time": "2026-01-02T15:04:05.1234567Z",
   "config": {
     "paths": ["C:\\", "D:\\"],

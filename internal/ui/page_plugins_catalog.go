@@ -157,7 +157,7 @@ func (a *App) updatePluginCatalog(key string) tea.Cmd {
 	case "end":
 		a.pluginCatalogCursor = maxInt(0, n-1)
 		return nil
-	case "c", "esc", "tab":
+	case "c", "esc":
 		return a.togglePluginCatalogMode()
 	case "R":
 		return a.refreshPluginCatalog()

@@ -364,7 +364,7 @@ func (v *validator) checkDMG(t *target, path string, data, binData []byte) {
 				}
 			}
 			if !found {
-				v.failf("%s: ISO payload is missing %s", name, doc)
+				v.failf("%s: DMG payload is missing %s", name, doc)
 			}
 		}
 	}

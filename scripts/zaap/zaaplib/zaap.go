@@ -4,9 +4,9 @@
 // darwin/amd64 or darwin/arm64 binary into a macOS disk image. On a macOS host
 // with hdiutil it stages a Tash.app bundle and creates a compressed UDZO DMG.
 // Everywhere else (and with -force-pure) it builds the same bundle inside a
-// pure-Go ISO9660 volume with Rock Ridge extensions, then wraps that payload in
-// an uncompressed UDIF container (koly trailer + blkx resource plist). The
-// pure-Go path needs no external tools and is byte-for-byte reproducible.
+// pure-Go HFS+ volume on a GPT-partitioned disk, then wraps that payload in a
+// compressed UDIF container (koly trailer + blkx resource plist). The pure-Go
+// path needs no external tools and is byte-for-byte reproducible.
 package zaap
 
 import (

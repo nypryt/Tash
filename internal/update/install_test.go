@@ -89,11 +89,15 @@ func TestInstallReleaseBinaryReplacesExecutable(t *testing.T) {
 	asset := binaryAssetName(runtime.GOOS, arch)
 	payload := []byte("new-tash-binary-payload")
 	sum := sha256HexBytes(payload)
+	// Use a version strictly newer than any released build so the test keeps
+	// exercising the upgrade path after the repository version is bumped.
+	const newVersion = "9.9.9"
+	const newRef = "V." + newVersion
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/nypryt/Tash/releases/download/V.1.2.4/SHA256SUMS":
+		case "/nypryt/Tash/releases/download/" + newRef + "/SHA256SUMS":
 			_, _ = w.Write([]byte(sum + "  " + asset + "\n"))
-		case "/nypryt/Tash/releases/download/V.1.2.4/" + asset:
+		case "/nypryt/Tash/releases/download/" + newRef + "/" + asset:
 			_, _ = w.Write(payload)
 		default:
 			http.NotFound(w, r)
@@ -119,12 +123,12 @@ func TestInstallReleaseBinaryReplacesExecutable(t *testing.T) {
 	}
 
 	res, err := Install(context.Background(), srv.Client(), InstallOptions{
-		Ref: "V.1.2.4", Version: "1.2.4", TargetPath: targetPath,
+		Ref: newRef, Version: newVersion, TargetPath: targetPath,
 	})
 	if err != nil {
 		t.Fatalf("Install: %v", err)
 	}
-	if res.Method != "release-binary" || res.Version != "1.2.4" || res.Ref != "V.1.2.4" {
+	if res.Method != "release-binary" || res.Version != newVersion || res.Ref != newRef {
 		t.Fatalf("result = %+v", res)
 	}
 	if res.SHA256 != sum || res.Artifact != asset || res.Executable != targetPath {

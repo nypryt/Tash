@@ -8,30 +8,30 @@ import (
 
 // These values are injected at build time with -ldflags -X.
 var (
-	Version = "1.2.3"
+	Version = "1.2.4"
 	Commit  = "release"
-	Date    = "12-24-26"
+	Date    = "01-02-27"
 )
 
 const (
-	AppName     = "Tash"
-	Codename    = "Aurora"
-	Tagline     = "Your Network , At A Glace."
-	Company     = "Nypr Studioz"
-	CreatorOne  = "Opencode"
-	CreatorTwo  = "Nypr"
-	Copyright   = "Copyright © 2026 Nypr Studioz. All rights reserved."
-	License     = "PolyForm-Noncommercial-1.0.0"
-	LicenseName = "PolyForm Noncommercial License 1.0.0"
+	AppName          = "Tash"
+	Codename         = "Solstice"
+	Tagline          = "Your Network , At A Glace."
+	Company          = "Nypr Studioz"
+	CreatorOne       = "Opencode"
+	CreatorTwo       = "Nypr"
+	Copyright        = "Copyright © 2026 Nypr Studioz. All rights reserved."
+	License          = "PolyForm-Noncommercial-1.0.0"
+	LicenseName      = "PolyForm Noncommercial License 1.0.0"
 	WebsiteURL       = "https://tashsite.pages.dev"
 	WebsiteSourceURL = "https://github.com/nypryt/tashsite"
 	RepoURL          = "https://github.com/nypryt/Tash"
 	DocsURL          = "https://tashsite.pages.dev/docs"
 	IssuesURL        = "https://github.com/nypryt/Tash/issues"
-	Protocol    = 1
-	SchemaVer   = 3
-	TermsVer    = "1.0"
-	TashnetTag  = "Tashnet"
+	Protocol         = 1
+	SchemaVer        = 3
+	TermsVer         = "1.0"
+	TashnetTag       = "Tashnet"
 )
 
 // Creators returns the project creators in display order.

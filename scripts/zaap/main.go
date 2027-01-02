@@ -3,13 +3,13 @@
 //
 // Usage:
 //
-//	go run ./scripts/zaap -binary dist/tash_darwin_arm64 -arch arm64 -out dist/Tash-1.2.3-darwin-arm64.dmg
-//	go run ./scripts/zaap -verify dist/Tash-1.2.3-darwin-arm64.dmg
+//	go run ./scripts/zaap -binary dist/tash_darwin_arm64 -arch arm64 -out dist/Tash-1.2.4-darwin-arm64.dmg
+//	go run ./scripts/zaap -verify dist/Tash-1.2.4-darwin-arm64.dmg
 //
 // On macOS with hdiutil, ZAAP stages Tash.app (plus an Applications symlink
 // and documentation) and creates a compressed UDZO DMG. On other hosts, and
-// with -force-pure, it creates a deterministic uncompressed UDIF DMG wrapping
-// an ISO9660 + Rock Ridge payload using only the Go standard library.
+// with -force-pure, it creates a deterministic UDIF DMG wrapping a GPT disk
+// with an HFS+ volume using only the Go standard library.
 package main
 
 import (
@@ -34,8 +34,8 @@ func main() {
 		volume     = flag.String("volume", zaap.DefaultVolumeName, "mounted volume name")
 		docsDir    = flag.String("docs", ".", "directory containing README.md, LICENSE.md, NOTICE and TERMS.md (missing files are skipped)")
 		verify     = flag.Bool("verify", false, "verify an existing ZAAP DMG instead of creating one")
-		forcePure  = flag.Bool("force-pure", false, "build the pure-Go UDIF/ISO9660 DMG even when hdiutil is available")
-		timestampS = flag.String("timestamp", "", "RFC3339 timestamp for ISO metadata (default 2026-01-01T00:00:00Z for reproducibility)")
+		forcePure  = flag.Bool("force-pure", false, "build the pure-Go UDIF/HFS+ DMG even when hdiutil is available")
+		timestampS = flag.String("timestamp", "", "RFC3339 timestamp for volume metadata (default 2026-01-01T00:00:00Z for reproducibility)")
 	)
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "Usage: zaap [flags]\n\n")

@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	// FormatPure identifies the deterministic pure-Go UDIF + ISO9660 DMG.
-	FormatPure = "udif-uncompressed-iso9660"
+	// FormatPure identifies the deterministic pure-Go UDIF + GPT + HFS+ DMG.
+	FormatPure = "udif-uncompressed-hfsplus"
 	// FormatNative identifies a compressed UDZO DMG produced by hdiutil.
 	FormatNative = "udif-hfsplus"
 
@@ -121,14 +121,15 @@ type Info struct {
 	VolumeName   string
 	MinOS        string
 
-	Binary     []byte // populated for ISO payloads
+	Binary     []byte // extracted Mach-O payload for pure/native images
 	InfoPlist  []byte
 	Manifest   []byte
 	RawPayload []byte // raw disk payload (whole image after blkx expansion)
 
-	Files    []string          // sorted ISO paths (pure format)
-	Links    map[string]string // ISO symlinks
-	VolumeID string            // ISO volume identifier
+	Files    []string          // sorted volume paths (pure/native format)
+	Links    map[string]string // symlinks (Applications -> /Applications)
+	Modes    map[string]uint16 // HFS+ unix modes for files (pure format)
+	VolumeID string            // volume identifier / HFS+ volume name
 
 	BLKXCount   int
 	Koly        Koly
@@ -305,57 +306,126 @@ func segmentID(meta Metadata) [16]byte {
 }
 
 // BuildUDIF builds the deterministic pure-Go DMG for opts: an uncompressed
-// UDIF container over an ISO9660 + Rock Ridge payload.
+// UDIF container over a GPT-partitioned disk containing an HFS+ volume. The
+// HFS+ filesystem holds Tash.app, the Applications symlink and the docs.
+// macOS diskimages requires the GPT framing and multiple blkx tables (one per
+// partition-map region); a bare single-run image fails to mount ("no volume").
 func BuildUDIF(opts Options) ([]byte, error) {
 	o, err := opts.normalize()
 	if err != nil {
 		return nil, err
 	}
 	meta := metadataFor(o, FormatPure)
-	payload, err := BuildISO(o)
+	tree, err := bundleTree(o, meta)
 	if err != nil {
 		return nil, err
 	}
-	if len(payload)%udifSectorSize != 0 {
-		return nil, errors.New("DMG payload is not sector aligned")
+	hfsImg, err := BuildHFS(o.VolumeName, tree, o.Timestamp)
+	if err != nil {
+		return nil, fmt.Errorf("build HFS+ volume: %w", err)
 	}
-	totalSectors := uint64(len(payload) / udifSectorSize)
-	crc := crc32.ChecksumIEEE(payload)
-	table := &BLKX{
-		Version:          1,
-		FirstSector:      0,
-		SectorCount:      totalSectors,
-		DataStart:        0,
-		DecompressBuf:    0x208,
-		BlocksDescriptor: 0xFFFFFFFE, // entire device
-		Checksum:         makeCRC32Checksum(crc, true),
-		Runs: []BLKXRun{
-			{Type: udifBlockRaw, SectorStart: 0, SectorCount: totalSectors, CompressedOff: 0, CompressedLen: uint64(len(payload))},
-			{Type: udifBlockTerminator, SectorStart: totalSectors, SectorCount: 0, CompressedOff: uint64(len(payload)), CompressedLen: 0},
-		},
+	disk, regions, err := buildGPTDisk(hfsImg, o.VolumeName, o.Version+":"+o.Arch)
+	if err != nil {
+		return nil, fmt.Errorf("build GPT disk: %w", err)
 	}
-	blkx := encodeBLKX(table)
-	plist := resourcePlist(meta, blkx)
-	master := crc32.ChecksumIEEE(be32(crc))
+	if len(disk)%udifSectorSize != 0 {
+		return nil, errors.New("DMG disk image is not sector aligned")
+	}
+	totalSectors := uint64(len(disk) / udifSectorSize)
+
+	var dataFork bytes.Buffer
+	var blocks []plistBlock
+	tableCRCs := make([]uint32, 0, len(regions))
+	for i, region := range regions {
+		start := region.FirstSector * udifSectorSize
+		end := start + region.Sectors*udifSectorSize
+		if end > uint64(len(disk)) || start > end {
+			return nil, fmt.Errorf("GPT region %d lies outside disk", i)
+		}
+		segment := disk[start:end]
+		crc := crc32.ChecksumIEEE(segment)
+		tableCRCs = append(tableCRCs, crc)
+		const chunkSectors = 2048 // 1 MiB, matching hdiutil's blkx runs
+		var runs []BLKXRun
+		for done := uint64(0); done < region.Sectors; {
+			n := region.Sectors - done
+			if n > chunkSectors {
+				n = chunkSectors
+			}
+			chunk := segment[done*udifSectorSize : (done+n)*udifSectorSize]
+			var zbuf bytes.Buffer
+			zw, err := zlib.NewWriterLevel(&zbuf, zlib.DefaultCompression)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := zw.Write(chunk); err != nil {
+				return nil, err
+			}
+			if err := zw.Close(); err != nil {
+				return nil, err
+			}
+			compressedOff := uint64(dataFork.Len())
+			dataFork.Write(zbuf.Bytes())
+			runs = append(runs, BLKXRun{
+				Type:          udifBlockZlib,
+				SectorStart:   done,
+				SectorCount:   n,
+				CompressedOff: compressedOff,
+				CompressedLen: uint64(zbuf.Len()),
+			})
+			done += n
+		}
+		runs = append(runs, BLKXRun{
+			Type:          udifBlockTerminator,
+			SectorStart:   region.Sectors,
+			SectorCount:   0,
+			CompressedOff: uint64(dataFork.Len()),
+			CompressedLen: 0,
+		})
+		table := &BLKX{
+			Version:          1,
+			FirstSector:      region.FirstSector,
+			SectorCount:      region.Sectors,
+			DataStart:        0,
+			DecompressBuf:    0x808,
+			BlocksDescriptor: uint32(i),
+			Checksum:         makeCRC32Checksum(crc, true),
+			Runs:             runs,
+		}
+		blocks = append(blocks, plistBlock{
+			Attributes: "0x0050",
+			CFName:     region.Name,
+			Data:       encodeBLKX(table),
+			ID:         region.ID,
+			Name:       region.Name,
+		})
+	}
+	plist := resourcePlist(meta, blocks)
+	dataCRC := crc32.ChecksumIEEE(dataFork.Bytes())
+	var masterBuf []byte
+	for _, c := range tableCRCs {
+		masterBuf = append(masterBuf, be32(c)...)
+	}
+	masterCRC := crc32.ChecksumIEEE(masterBuf)
 	koly := Koly{
 		Version:               4,
 		HeaderSize:            512,
 		Flags:                 1,
 		RunningDataForkOffset: 0,
 		DataForkOffset:        0,
-		DataForkLength:        uint64(len(payload)),
+		DataForkLength:        uint64(dataFork.Len()),
 		SegmentNumber:         1,
 		SegmentCount:          1,
 		SegmentID:             segmentID(meta),
-		DataChecksum:          makeCRC32Checksum(crc, true),
-		XMLOffset:             uint64(len(payload)),
+		DataChecksum:          makeCRC32Checksum(dataCRC, true),
+		XMLOffset:             uint64(dataFork.Len()),
 		XMLLength:             uint64(len(plist)),
-		MasterChecksum:        makeCRC32Checksum(master, true),
-		ImageVariant:          2, // partition/whole-volume image without DDM
+		MasterChecksum:        makeCRC32Checksum(masterCRC, true),
+		ImageVariant:          1, // whole device with partition map
 		SectorCount:           totalSectors,
 	}
-	out := make([]byte, 0, len(payload)+len(plist)+512)
-	out = append(out, payload...)
+	out := make([]byte, 0, dataFork.Len()+len(plist)+512)
+	out = append(out, dataFork.Bytes()...)
 	out = append(out, plist...)
 	out = append(out, encodeKoly(koly)...)
 	return out, nil
@@ -469,12 +539,20 @@ func Verify(data []byte) (*Info, error) {
 		ResourceXML:  append([]byte(nil), xmlData...),
 	}
 	if meta.Format == FormatPure {
-		if len(tables) != 1 || !tables[0].Checksum.IsCRC32() {
-			return nil, errors.New("pure ZAAP DMG must contain one CRC32 blkx")
+		if koly.ImageVariant != 1 {
+			return nil, fmt.Errorf("pure ZAAP DMG image variant %d, want 1 (partitioned device)", koly.ImageVariant)
 		}
-		if got := crc32.ChecksumIEEE(payload); got != tables[0].Checksum.Value() {
-			return nil, fmt.Errorf("blkx CRC32 0x%08x does not match payload 0x%08x", tables[0].Checksum.Value(), got)
+		if err := verifyPureTables(payload, tables); err != nil {
+			return nil, err
 		}
+		fs, err := parseGPTDisk(payload)
+		if err != nil {
+			return nil, fmt.Errorf("DMG GPT/HFS+ payload: %w", err)
+		}
+		if err := populateFromHFS(info, meta, fs); err != nil {
+			return nil, err
+		}
+		return info, nil
 	}
 
 	if isoDetected(payload) {
@@ -482,9 +560,6 @@ func Verify(data []byte) (*Info, error) {
 			return nil, err
 		}
 	} else {
-		if meta.Format == FormatPure {
-			return nil, errors.New("pure ZAAP DMG payload is not an ISO9660 image")
-		}
 		// Native hdiutil/HFS+ image: we cannot easily parse HFS+, but the
 		// binary must be present verbatim in the uncompressed disk image and
 		// its architecture marker/checksum are recorded in the metadata.
@@ -503,6 +578,37 @@ func Verify(data []byte) (*Info, error) {
 		}
 	}
 	return info, nil
+}
+
+// verifyPureTables checks that the blkx tables cover the whole disk exactly
+// once, in order, and that every per-table CRC32 matches its expanded sectors.
+func verifyPureTables(payload []byte, tables []*BLKX) error {
+	if len(tables) < 2 {
+		return fmt.Errorf("pure ZAAP DMG must contain GPT blkx tables (got %d)", len(tables))
+	}
+	totalSectors := uint64(len(payload) / udifSectorSize)
+	cursor := uint64(0)
+	for i, t := range tables {
+		if t.FirstSector != cursor {
+			return fmt.Errorf("blkx[%d] starts at sector %d, want %d", i, t.FirstSector, cursor)
+		}
+		if t.SectorCount == 0 || t.FirstSector+t.SectorCount > totalSectors {
+			return fmt.Errorf("blkx[%d] sector range [%d,+%d) lies outside disk (%d)", i, t.FirstSector, t.SectorCount, totalSectors)
+		}
+		if !t.Checksum.IsCRC32() {
+			return fmt.Errorf("blkx[%d] has no CRC32 checksum", i)
+		}
+		start := t.FirstSector * udifSectorSize
+		end := (t.FirstSector + t.SectorCount) * udifSectorSize
+		if got := crc32.ChecksumIEEE(payload[start:end]); got != t.Checksum.Value() {
+			return fmt.Errorf("blkx[%d] CRC32 0x%08x does not match payload 0x%08x", i, t.Checksum.Value(), got)
+		}
+		cursor += t.SectorCount
+	}
+	if cursor != totalSectors {
+		return fmt.Errorf("blkx tables cover %d sectors, disk has %d", cursor, totalSectors)
+	}
+	return nil
 }
 
 func expandPayload(dataFork []byte, koly Koly, tables []*BLKX) ([]byte, error) {
@@ -597,13 +703,31 @@ func populateFromISO(info *Info, meta Metadata, payload []byte) error {
 	if err != nil {
 		return fmt.Errorf("DMG ISO payload: %w", err)
 	}
-	if meta.Format == FormatPure && !fs.HasRockRidge {
-		return errors.New("DMG ISO payload has no Rock Ridge extensions")
+	return populateFromFileMap(info, meta, fs.Files, fs.Links, fs.VolumeID, "ISO")
+}
+
+func populateFromHFS(info *Info, meta Metadata, fs *hfsFS) error {
+	if err := populateFromFileMap(info, meta, fs.Files, fs.Links, fs.VolumeName, "HFS+"); err != nil {
+		return err
 	}
-	info.VolumeID = fs.VolumeID
-	info.Links = fs.Links
-	files := make([]string, 0, len(fs.Files))
-	for name := range fs.Files {
+	if meta.VolumeName != "" && fs.VolumeName != meta.VolumeName {
+		return fmt.Errorf("HFS+ volume name %q does not match metadata %q", fs.VolumeName, meta.VolumeName)
+	}
+	info.Modes = map[string]uint16{}
+	for k, v := range fs.Modes {
+		info.Modes[k] = v
+	}
+	return nil
+}
+
+func populateFromFileMap(info *Info, meta Metadata, fileMap map[string][]byte, links map[string]string, volumeID, kind string) error {
+	info.VolumeID = volumeID
+	info.Links = map[string]string{}
+	for k, v := range links {
+		info.Links[k] = v
+	}
+	files := make([]string, 0, len(fileMap))
+	for name := range fileMap {
 		files = append(files, name)
 	}
 	sort.Strings(files)
@@ -616,9 +740,9 @@ func populateFromISO(info *Info, meta Metadata, payload []byte) error {
 	if binPath != meta.Bundle+"/Contents/MacOS/"+meta.Binary {
 		return fmt.Errorf("metadata binary path %q does not match bundle %q binary %q", binPath, meta.Bundle, meta.Binary)
 	}
-	binData, ok := fs.Files[binPath]
+	binData, ok := fileMap[binPath]
 	if !ok {
-		return fmt.Errorf("DMG ISO payload is missing %s", binPath)
+		return fmt.Errorf("DMG %s payload is missing %s", kind, binPath)
 	}
 	sum := sha256.Sum256(binData)
 	if got := hex.EncodeToString(sum[:]); got != meta.BinarySHA256 {
@@ -632,9 +756,9 @@ func populateFromISO(info *Info, meta Metadata, payload []byte) error {
 	}
 
 	infoPlistPath := meta.Bundle + "/Contents/Info.plist"
-	infoPlist, ok := fs.Files[infoPlistPath]
+	infoPlist, ok := fileMap[infoPlistPath]
 	if !ok {
-		return fmt.Errorf("DMG ISO payload is missing %s", infoPlistPath)
+		return fmt.Errorf("DMG %s payload is missing %s", kind, infoPlistPath)
 	}
 	appPlist, err := parsePlist(infoPlist)
 	if err != nil {
@@ -656,7 +780,7 @@ func populateFromISO(info *Info, meta Metadata, payload []byte) error {
 	}
 
 	manifestPath := meta.Bundle + "/Contents/Resources/zaap.json"
-	if manifest, ok := fs.Files[manifestPath]; ok {
+	if manifest, ok := fileMap[manifestPath]; ok {
 		var m Metadata
 		if err := json.Unmarshal(manifest, &m); err != nil {
 			return fmt.Errorf("%s: %w", manifestPath, err)
@@ -669,7 +793,7 @@ func populateFromISO(info *Info, meta Metadata, payload []byte) error {
 		}
 		info.Manifest = append([]byte(nil), manifest...)
 	} else if meta.Format == FormatPure {
-		return fmt.Errorf("DMG ISO payload is missing %s", manifestPath)
+		return fmt.Errorf("DMG %s payload is missing %s", kind, manifestPath)
 	}
 
 	if meta.Format == FormatPure {

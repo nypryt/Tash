@@ -22,7 +22,7 @@ func HdiutilAvailable() bool {
 
 // Create writes a DMG for opts to outPath. On macOS with hdiutil (and without
 // ForcePure) it stages a Tash.app bundle and creates a UDZO image; otherwise
-// it writes the deterministic pure-Go uncompressed UDIF + ISO9660 image.
+// it writes the deterministic pure-Go UDIF + GPT + HFS+ image.
 // It returns the format identifier stored in the image metadata.
 func Create(outPath string, opts Options) (string, error) {
 	o, err := opts.normalize()

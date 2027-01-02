@@ -184,12 +184,31 @@ func demoNASList(dir string) *tashnet.NASList {
 }
 
 func (a *App) nasApplyDemo() {
-	list := demoNASList(a.nasDir)
-	a.nasList = list
-	a.nasPeerKey = "local"
-	a.nasTarget = 0
-	a.nasInfo = list.Info
+	peer, isPeer := a.nasTargetPeer()
+	a.nasPeerKey = a.nasTargetKey()
 	a.nasErr = ""
+	a.nasList = nil
+	if isPeer && peer.NAS != nil && !peer.NAS.Enabled {
+		a.nasInfo = *peer.NAS
+		a.nasErr = "NAS is disabled on " + nasPeerName(peer) + " — enable sharing there to browse its files."
+		a.nasLoaded = true
+		a.nasCursor = 0
+		return
+	}
+	list := demoNASList(a.nasDir)
+	if isPeer && peer.NAS != nil {
+		info := *peer.NAS
+		if info.QuotaBytes <= 0 {
+			info.QuotaBytes = config.DefaultNASQuotaBytes
+		}
+		if info.FreeBytes <= 0 && info.UsedBytes < info.QuotaBytes {
+			info.FreeBytes = info.QuotaBytes - info.UsedBytes
+		}
+		info.Enabled = true
+		list.Info = info
+	}
+	a.nasList = list
+	a.nasInfo = list.Info
 	a.nasLoaded = true
 	a.nasCursor = clampInt(a.nasCursor, 0, maxInt(0, len(list.Entries)-1))
 }
@@ -221,6 +240,12 @@ func (a *App) nasLoadCmd() tea.Cmd {
 			if err == nil && list != nil {
 				msg.list = list
 				msg.info = list.Info
+			} else if err != nil {
+				// Peers that report their NAS as disabled still answer /info;
+				// use that to show the remote sharing state and quota.
+				if info, ierr := tashnet.NASInfoFetch(ctx, peer.IP, port, cfg.Tashnet.Key, 3*time.Second); ierr == nil && info != nil {
+					msg.info = *info
+				}
 			}
 			return msg
 		}
@@ -253,9 +278,6 @@ func (a *App) nasEnterDir(dir string) tea.Cmd {
 
 func (a *App) nasSwitchTarget(next int) tea.Cmd {
 	peers := a.nasPeers()
-	if a.demo {
-		next = 0
-	}
 	next = clampInt(next, 0, len(peers))
 	a.nasTarget = next
 	a.nasDir = "/"
@@ -266,7 +288,7 @@ func (a *App) nasSwitchTarget(next int) tea.Cmd {
 	a.nasLoaded = false
 	if a.demo {
 		a.nasApplyDemo()
-		return a.setToast("Local NAS (demo)")
+		return a.setToast("Browsing " + a.nasTargetLabel() + " (demo)")
 	}
 	text := a.setToast("Browsing " + a.nasTargetLabel())
 	return tea.Batch(text, a.ensureNASLoaded())
@@ -370,6 +392,9 @@ func (a *App) runNASAction(id string) tea.Cmd {
 		}
 		return a.nasSwitchTarget(next)
 	case "nas_quota":
+		if peer, isPeer := a.nasTargetPeer(); isPeer {
+			return a.setToast("Quota is managed on " + nasPeerName(peer))
+		}
 		if a.demo {
 			return a.setToast("Demo mode — NAS changes are simulated")
 		}
@@ -378,6 +403,9 @@ func (a *App) runNASAction(id string) tea.Cmd {
 			formatNASQuota(a.cfg.NAS.QuotaBytes), "nas_quota")
 		return nil
 	case "nas_toggle":
+		if peer, isPeer := a.nasTargetPeer(); isPeer {
+			return a.setToast("Enable or disable sharing on " + nasPeerName(peer) + " itself")
+		}
 		if a.demo {
 			return a.setToast("Demo mode — NAS changes are simulated")
 		}
@@ -429,13 +457,17 @@ func formatNASQuota(n int64) string {
 }
 
 func (a *App) nasWritable() error {
-	if !a.cfg.NAS.Enabled {
-		return errors.New("NAS is disabled — press " + config.KeyLabel(a.cfg.Key("nas_toggle")) + " to enable it")
-	}
-	if _, isPeer := a.nasTargetPeer(); isPeer {
+	if peer, isPeer := a.nasTargetPeer(); isPeer {
 		if err := tashnet.ValidateKey(a.cfg.Tashnet.Key); err != nil {
 			return errors.New("Tashnet needs a network key before files can be shared")
 		}
+		if peer.NAS != nil && !peer.NAS.Enabled {
+			return errors.New("NAS is disabled on " + nasPeerName(peer))
+		}
+		return nil
+	}
+	if !a.cfg.NAS.Enabled {
+		return errors.New("NAS is disabled — press " + config.KeyLabel(a.cfg.Key("nas_toggle")) + " to enable it")
 	}
 	return nil
 }
@@ -589,7 +621,11 @@ func (a *App) nasInfoView() tashnet.NASInfo {
 			info.QuotaBytes = config.DefaultNASQuotaBytes
 		}
 	}
-	info.Enabled = a.demo || a.cfg.NAS.Enabled
+	if _, isPeer := a.nasTargetPeer(); !isPeer {
+		// Remote peers report their own sharing state; only the local NAS
+		// follows this device's toggle.
+		info.Enabled = a.demo || a.cfg.NAS.Enabled
+	}
 	if info.FreeBytes < 0 || info.FreeBytes > info.QuotaBytes {
 		info.FreeBytes = maxInt64(info.QuotaBytes-info.UsedBytes, 0)
 	}
@@ -709,8 +745,8 @@ func (a *App) nasBrowserPanel(w, totalH int) []string {
 	}
 
 	switch {
-	case !a.cfg.NAS.Enabled && !a.demo:
-		body = append(body, a.styleWarn("NAS is disabled on this Mac."))
+	case !a.cfg.NAS.Enabled && !a.demo && a.nasTarget == 0:
+		body = append(body, a.styleWarn("NAS is disabled on this device."))
 		body = append(body, fg(p.Muted).Render(a.trunc(a.txt("Press "+config.KeyLabel(a.cfg.Key("nas_toggle"))+" to enable sharing again — files stay on disk."), inner)))
 	case a.nasErr != "":
 		for _, l := range wrapText(a.txt(a.nasErr), inner) {
@@ -799,23 +835,34 @@ func (a *App) nasStatusPanel(w, totalH int) []string {
 	}
 	toggleKey := config.KeyLabel(a.cfg.Key("nas_toggle"))
 	quotaKey := config.KeyLabel(a.cfg.Key("nas_quota"))
-	state := "off  (press " + toggleKey + " to toggle)"
+	peer, isPeer := a.nasTargetPeer()
+	state := "off"
 	if info.Enabled {
-		state = "on  (press " + toggleKey + " to toggle)"
+		state = "on"
+	}
+	quotaLine := formatNASQuota(info.QuotaBytes)
+	if !isPeer {
+		state += "  (press " + toggleKey + " to toggle)"
+		quotaLine += "  (press " + quotaKey + " to change)"
 	}
 	kv("Sharing", state)
-	kv("Quota", formatNASQuota(a.cfg.NAS.QuotaBytes)+"  (press "+quotaKey+" to change)")
-	agentText := "not running"
-	if tn.AgentRunning {
-		agentText = "running on " + tn.AgentAddr
-	} else if a.demo {
-		agentText = "running on 100.101.102.103:" + fmt.Sprint(nasPortOf(a.cfg.Tashnet.Port))
-	}
-	kv("Agent", agentText)
-	if a.demo {
-		kv("Folder", "~/.tash/nas (simulated)")
+	kv("Quota", quotaLine)
+	if isPeer {
+		kv("Agent", "on "+nasPeerName(peer)+" (remote)")
+		kv("Folder", nasPeerName(peer)+"'s shared NAS")
 	} else {
-		kv("Folder", a.cfg.NASDir())
+		agentText := "not running"
+		if tn.AgentRunning {
+			agentText = "running on " + tn.AgentAddr
+		} else if a.demo {
+			agentText = "running on 100.101.102.103:" + fmt.Sprint(nasPortOf(a.cfg.Tashnet.Port))
+		}
+		kv("Agent", agentText)
+		if a.demo {
+			kv("Folder", "~/.tash/nas (simulated)")
+		} else {
+			kv("Folder", a.cfg.NASDir())
+		}
 	}
 	add("")
 

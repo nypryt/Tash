@@ -1,6 +1,6 @@
 # Tashnet
 
-Tashnet is Tash's encrypted device-to-device layer. It lets Tash instances that share one **network key** find each other over Tailscale and exchange status, short messages, file drops, shared locations, pings and opt-in remote commands through a small authenticated agent. There is no Tash server, no account and no relay operated by this project: traffic goes directly between your devices, inside Tailscale's WireGuard tunnels.
+Tashnet is Tash's encrypted device-to-device layer. It lets Tash instances that share one **network key** find each other over Tailscale and exchange status, performance and storage summaries, shared locations, short messages, file drops, pings, opt-in remote commands and remote NAS access through a small authenticated agent. There is no Tash server, no account and no relay operated by this project: traffic goes directly between your devices, inside Tailscale's WireGuard tunnels.
 
 Tashnet is optional. The dashboard works without it, and nothing is exposed when no key is configured.
 
@@ -67,7 +67,7 @@ Tashnet is HTTP over the Tailscale interface:
 - Tailscale encrypts every packet with WireGuard and authenticates devices through the tailnet. Tash does not add TLS on top; there is no certificate to manage, and plain HTTP inside the tunnel avoids a second encryption layer.
 - Clients never use an HTTP proxy and never follow redirects.
 - `/healthz` and `/v1/hello` are deliberately unauthenticated so discovery and health checks work before a key is trusted. They reveal only public identity: app name, version, device name, hostname, OS/arch, network ID, port and an optional location.
-- Everything else — stats, messages, files, pings and SSH — requires the derived bearer token.
+- Everything else — stats, messages, files, pings, SSH and NAS operations — requires the derived bearer token.
 - **Location sharing** is on by default: the agent advertises this device's resolved location (manual `locations` override, otherwise Tailscale shared location or relay-derived location) in `/v1/hello`. Set `tashnet.hide_location: true` (Settings → Tashnet → Share location) to stop sharing it.
 - **SSH is opt-in**: `POST /v1/ssh` is refused unless this device sets `tashnet.allow_ssh: true` (Settings → Tashnet → Allow SSH from peers). The shared key, same-network check, request timeouts and output caps still apply.
 - The network key is a bearer secret. Anyone who obtains it can join the network, read shared status/location, and — if SSH is enabled on a device — run commands there. Share it only over a trusted channel (a password manager, a direct message you trust, or in person), rotate it if it leaks, and never commit it to a repository.
@@ -81,12 +81,13 @@ The agent is an `http.Server` with a 5-second header read timeout, a 90-second i
 | --- | --- | --- | --- |
 | `GET` | `/healthz` | no | Liveness probe. Returns `200` with the text `ok`. |
 | `GET` | `/v1/hello` | no | Public identity and protocol handshake. |
-| `GET` | `/v1/stats` | yes | CPU, memory and uptime for the peer. |
+| `GET` | `/v1/stats` | yes | Full peer summary: identity, performance, per-mount storage and NAS usage. |
 | `GET` | `/v1/ping` | yes | Authenticated latency probe used by peers to measure round-trip time. |
 | `POST` | `/v1/ssh` | yes + opt-in | Run a command on a peer that set `tashnet.allow_ssh`. |
 | `GET` | `/v1/messages` | yes | The peer's recent message feed. |
 | `POST` | `/v1/msg` | yes | Deliver a short message to the peer. |
 | `PUT` | `/v1/files/{name}` | yes | Upload a file into the peer's inbox. |
+| `*` | `/v1/nas/*` | yes | Remote NAS info, listing, download, upload, mkdir and delete; see [NAS endpoints](#nas-endpoints). |
 
 Errors are JSON: `{"error":"unauthorized"}` with an appropriate status. Wrong methods return `405` and an `Allow` header. Unknown paths return `404`. Responses use `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
 
@@ -96,7 +97,7 @@ Errors are JSON: `{"error":"unauthorized"}` with an appropriate status. Wrong me
 {
   "protocol": 1,
   "app": "tash",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "agent_id": "a1b2c3d4e5f60718",
   "network_id": "tn-1a2b3c4d5e6f",
   "name": "atlas",
@@ -121,19 +122,53 @@ Opt-in remote command endpoint. The request body (max 64 KiB) is JSON such as `{
 
 ### `GET /v1/stats`
 
-Returns the hello fields plus:
+Returns the `/v1/hello` identity fields (with a fresh `time`) plus the peer's performance, storage and NAS summary:
 
 ```json
 {
+  "protocol": 1,
+  "app": "tash",
+  "version": "1.2.4",
+  "name": "atlas",
+  "hostname": "atlas",
+  "agent_id": "a1b2c3d4e5f60718",
+  "network_id": "tn-1a2b3c4d5e6f",
+  "os": "linux",
+  "arch": "amd64",
+  "port": 47821,
   "uptime": 93784,
   "cpu_percent": 7.4,
+  "cpu_cores": 8,
+  "cpu_model": "Example CPU",
+  "procs": 214,
   "mem_percent": 41.2,
   "mem_used": 6612348928,
-  "mem_total": 17179869184
+  "mem_total": 17179869184,
+  "swap_used": 134217728,
+  "swap_total": 2147483648,
+  "load1": 0.42,
+  "load5": 0.31,
+  "load15": 0.27,
+  "load_supported": true,
+  "net_rx": 1844674407,
+  "net_tx": 982451653,
+  "disks": [
+    {"mount": "/", "used": 128849018880, "total": 512110190592, "percent": 25.2}
+  ],
+  "nas": {
+    "enabled": true,
+    "quota_bytes": 10737418240,
+    "used_bytes": 1825361100,
+    "free_bytes": 8912057216,
+    "files": 42,
+    "dirs": 7
+  }
 }
 ```
 
-`uptime` is in seconds. Memory values are bytes.
+`uptime` is in seconds; memory, swap, network totals, disk and NAS sizes are bytes. CPU model, cores, process count, swap, load and network totals are omitted when unavailable; load is supported on Unix-like hosts and `load_supported` reports that. Disks are the mounted local filesystems Tash reports on the peer. `nas` is present only when the NAS module is enabled: it contains usage when sharing is on, and `{"enabled":false,"quota_bytes":…,"used_bytes":0,"free_bytes":…}` without creating or scanning the NAS folder when sharing is off.
+
+The agent collects the full snapshot in the background at startup and refreshes it every 10 seconds. A `/v1/stats` request waits briefly (up to 700 ms) for the first snapshot and otherwise falls back to a quick CPU/memory/uptime summary so a slow disk or network probe never blocks discovery; the next requests and the next 10-second refresh pick up the complete details. A stats request never exposes a peer's private files or NAS contents — only the usage counters above.
 
 ### `GET /v1/messages`
 
@@ -186,7 +221,7 @@ Files are one-way drops. Tash does not notify the sender when the recipient open
 
 ## NAS endpoints
 
-The NAS API exposes the shared storage folder with the same bearer authentication and the same request-body deadline rules as file drops. Paths are relative to the NAS root (`?path=folder/file`); an empty path is the root. Endpoints:
+The NAS API exposes the shared storage folder — or, from another Tashnet device, any same-network peer's shared folder — with the same bearer authentication and the same request-body deadline rules as file drops. Paths are relative to the NAS root (`?path=folder/file`); an empty path is the root. Endpoints:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -210,6 +245,8 @@ Security and concurrency rules:
 
 The default allocation is **10 GiB**, clamped to **1 MiB–10 TiB**; adjust it in Settings, with `a` on the NAS page, or with `tash nas quota`. Client NAS transfers use a 30-minute overall deadline; agent-side NAS uploads are also subject to the 30-second per-read idle deadline described above.
 
+On the NAS page, `p` (`nas_device`) cycles the browser between this device and any same-network peer that advertises a NAS module. Remote browsing uses the `/v1/nas/*` endpoints above: the UI lists, downloads, uploads, creates folders, deletes and previews files through the authenticated HTTP client, keeping separate navigation state for each device. A peer with sharing disabled reports `enabled:false` and its quota; the UI shows that disabled state instead of an empty folder, and quota/enable/disable actions (`a`, `e`) are blocked for remote targets because only that peer's own user can change them. Local backup, integrity and website actions apply to this device only, and remote uploads remain bounded by the peer's quota through the same quota transaction lock.
+
 ## Peer discovery
 
 Discovery is intentionally simple and local:
@@ -217,10 +254,11 @@ Discovery is intentionally simple and local:
 1. Tash reads `tailscale status` and considers online devices other than itself.
 2. For each device it picks the first non-loopback IPv4 address (falling back to IPv6 when needed).
 3. It probes `GET /v1/hello` on the configured port, with up to **12** probes in flight.
-4. Results are cached for `network.discovery_ttl_seconds` (default **20 s**). Failures are cached for half the TTL so new agents appear quickly.
-5. Peers are sorted: same network first, then lowest latency, then name.
+4. For a peer whose advertised `network_id` matches yours, it also fetches the authenticated `GET /v1/stats` (timeout `3 × probe_timeout_ms`, clamped to **1.2–4 s**) and attaches the performance, per-mount storage and NAS summary to the peer. If stats fail or lack disks/NAS data, the peer is still listed and cached as a partial entry.
+5. Results are cached for `network.discovery_ttl_seconds` (default **20 s**). Partial entries expire after **2 s** so the next discovery retries the full stats as soon as the peer's background collector is ready. Failures are cached for half the TTL so new agents appear quickly.
+6. Peers are sorted: same network first, then lowest latency, then name.
 
-A peer is on your network when its advertised `network_id` equals yours. Different-network peers are still listed (so you can see that something is running there) but are marked *different network* and cannot be messaged or used for stats until the keys match. The cache holds at most 512 entries and evicts stale ones.
+A peer is on your network when its advertised `network_id` equals yours. Different-network peers are still listed (so you can see that something is running there) but are marked *different network* and cannot be messaged, use remote NAS or expose stats until the keys match. The discovery list uses the peer's advertised location from `/v1/hello`; performance, storage and NAS counters come only from the authenticated stats call. The cache holds at most 512 entries and evicts stale ones.
 
 Discovery requires `tashnet.auto_discover` (default `true`). With it off, the Network page still shows local agent state and messages but does not scan for peers. `network.probe_timeout_ms` controls each probe (default 800 ms, range 200–5000).
 
@@ -232,7 +270,7 @@ Open the Network page with `2` or `n` from the Deck.
 | --- | --- |
 | `↑` / `↓` or `j` / `k` | Select a tailnet device. |
 | `Home` / `G` | Jump to the first/last device. |
-| `Enter` | Device details, including Tashnet peer state, location and latency. |
+| `Enter` | Device details, including Tashnet peer state, location, latency, performance, per-disk storage and NAS usage. |
 | `p` | Ping the device with `tailscale ping`. |
 | `l` | Ping a Tashnet peer and show its latency. |
 | `x` | Run a command over Tashnet SSH (the peer must enable “Allow SSH from peers”). |
@@ -264,7 +302,7 @@ Aliases: `status`/`ls`, `key`/`keys`, `message`/`msg`/`send`, `file`/`sendfile`,
 - **status** collects Tailscale state, checks for a local agent on `127.0.0.1` and the Tailscale IP, fetches recent messages when one answers, discovers peers, and prints key state, network ID, agent address, port, peers (name, address, trust, latency, version) and messages newest first. `--json` emits the full `tashnet.Status`.
 - **key** prints the network ID and hides the key unless `--show`. `--new` generates and saves a key, prints it, and tells you to update every device. `--json` returns `key_set`, `network_id`, `config`, `generated`, and the key only with `--show` or `--new`.
 - **ping** runs `tailscale ping` with the configured timeout (default 5 s).
-- **stats** calls `/v1/stats` on a peer and prints or emits CPU, memory and uptime.
+- **stats** calls `/v1/stats` on a peer. The human-readable output prints uptime, CPU and memory; `--json` emits the full snapshot including identity, cores/model, processes, swap, load, network totals, disks and NAS usage.
 - **message** posts to `/v1/msg`. Text is all remaining arguments; `--from` defaults to the configured device name.
 - **file** uploads one regular file to the peer's inbox.
 - **webcode** derives and prints your website login code from the Tashnet key. Log in with it on the Tash website, then **websync** uploads the dashboard summary to your account at `https://tashsite.pages.dev`; `--on` keeps it synced while Tash runs, `--off` stops auto-sync and `--dry-run` prints the payload without sending it.
